@@ -327,8 +327,13 @@ def parse_model_output(text):
 
 
 def parse_args(s):
-    """解析动作参数串：key='v', key2="v2"（引号内逗号不切分）。"""
+    """解析动作参数串：key='v', key2="v2"（引号内逗号不切分）。
+
+    括号内的逗号同样不切分：Qwen3-VL 原生输出 point=[254, 261] 这类
+    裸列表坐标，按逗号硬切会把一个坐标拆成两个残片、凑不出 (x, y)。
+    """
     parts, buf, quote = [], '', None
+    depth = 0  # 方括号/圆括号深度，>0 时的逗号属于坐标内部
     for ch in s:
         if quote:
             buf += ch
@@ -337,7 +342,13 @@ def parse_args(s):
         elif ch in ('"', "'"):
             quote = ch
             buf += ch
-        elif ch == ',':
+        elif ch in '([':
+            depth += 1
+            buf += ch
+        elif ch in ')]':
+            depth = max(0, depth - 1)
+            buf += ch
+        elif ch == ',' and depth == 0:
             parts.append(buf)
             buf = ''
         else:
