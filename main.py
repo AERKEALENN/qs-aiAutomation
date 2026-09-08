@@ -111,7 +111,7 @@ RUN_DIR = None
 
 # ── UI-TARS 官方风格提示词 ──────────────────────────────
 
-SYSTEM_PROMPT = """You are a GUI agent. You are given a task and your action history, with screenshots. You need to perform the next action to complete the task.
+SYSTEM_PROMPT = """You are a GUI agent. You are given a task and your action history, with screenshots. Perform the next action to complete the task.
 
 ## Action Space
 
@@ -129,11 +129,14 @@ call_user()
 ## Note
 - Use Chinese in `Thought` part.
 - Write a small plan and always generate the next step.
+- Never repeat a failed action; re-observe and try a different one.
+- If the UI is loading or unchanged, use wait().
+- Call finished() only with visible evidence of success.
 
 ## Output Format
 
 Thought: ...
-Action: ...
+Action: click(point='<point>500 500</point>')
 """
 
 # 坐标约定随 COORD_NORM 注入：UI-TARS 原生像素；Qwen3-VL 系列原生 0~999 归一化。
@@ -149,35 +152,21 @@ else:
                      "- Coordinates in actions are absolute pixels on the screenshot you receive.")
     _COORD_SPEC = "Coordinates are absolute pixels on the screenshot."
 SYSTEM_PROMPT += _COORD_FORMAT
-# 行为守则（格式无关，对 text 协议同样成立；追加在官方提示词之后不扰动其格式分布）
-SYSTEM_PROMPT += (
-    "\n## Additional Rules\n"
-    "- If a system feedback message tells you your last action failed or was invalid, "
-    "do not repeat it. Re-observe the screenshot and take a different approach.\n"
-    "- If the interface is still loading or an expected change has not appeared, "
-    "use wait() instead of clicking again.\n"
-    "- Call finished() only when the screenshot shows verifiable evidence "
-    "that the task is complete.")
 
-# tools 调用风格的 system prompt：动作空间由 API 的 tools 参数下发
-#（服务端自动套最优模板），这里补齐操作守则（失败应对/等待/证据验收）。
-SYSTEM_PROMPT_TOOLS = """You are a GUI agent operating a computer desktop. You are given the user's task, your action history, and a full screenshot of the current screen. Complete the task step by step by calling one of the provided tool functions.
-
-## Workflow
-1. Observe the screenshot: locate the elements relevant to the task.
-2. State your reasoning briefly in Chinese in the message content: what you see and what you will do next.
-3. Call exactly one tool per turn. An updated screenshot will be provided after the action executes.
+# tools 调用风格的 system prompt：动作空间由 API 的 tools 参数下发，此处只留守则。
+SYSTEM_PROMPT_TOOLS = """You are a GUI agent operating a computer desktop. Each turn you receive the task, your action history, and a full screenshot. Call exactly one tool per turn to complete the task.
 
 ## Rules
-- Aim at the center of the target element, not at blank space nearby.
-- If a system feedback message tells you your last action failed or was invalid, do NOT repeat it. Re-observe the screenshot and take a different approach.
-- If the interface is still loading or an expected change has not appeared, call wait() instead of clicking again.
-- Prefer the shortest path: fewer steps is better.
-- type() pastes text at the current focus; make sure the right input field is focused first.
+- Before calling, state briefly in Chinese what you see and what you will do.
+- Aim at the center of the target element.
+- Never repeat a failed action; re-observe and try a different one.
+- If the UI is loading or unchanged, call wait().
+- type() pastes at the current focus; focus the right input field first.
+- Prefer the shortest path.
 
 ## Termination
-- Call finished() only when the screenshot shows verifiable evidence that the task is complete.
-- Call call_user() only when you are truly stuck and cannot proceed.
+- finished: only with visible evidence of success.
+- call_user: only when truly stuck.
 """ + _COORD_FORMAT
 
 
@@ -194,37 +183,31 @@ def _build_tools():
             "parameters": {"type": "object", "properties": props or {},
                            "required": req or []}}}
     return [
-        fn("click", "Move the mouse to the point and left-click once.",
-           {"point": pt()}, ["point"]),
-        fn("left_double", "Move the mouse to the point and double-click.",
-           {"point": pt()}, ["point"]),
-        fn("right_single", "Move the mouse to the point and right-click once.",
-           {"point": pt()}, ["point"]),
-        fn("drag", "Press and hold at start_point, drag to end_point, then release.",
+        fn("click", "Left-click the target point.", {"point": pt()}, ["point"]),
+        fn("left_double", "Double-click the target point.", {"point": pt()}, ["point"]),
+        fn("right_single", "Right-click the target point.", {"point": pt()}, ["point"]),
+        fn("drag", "Drag from start_point to end_point.",
            {"start_point": pt(), "end_point": pt()}, ["start_point", "end_point"]),
-        fn("hotkey", "Press a key combination.",
-           {"key": {"type": "string",
-                    "description": "Keys separated by spaces, e.g. 'ctrl a', 'enter', 'winleft'"}},
-           ["key"]),
-        fn("type", "Type text content at the current focus (clipboard paste, supports Chinese).",
+        fn("hotkey", "Press a key combination, e.g. 'ctrl a'.",
+           {"key": {"type": "string"}}, ["key"]),
+        fn("type", "Paste text at the current focus (supports Chinese).",
            {"content": {"type": "string"}}, ["content"]),
-        fn("scroll", "Scroll the mouse wheel.",
+        fn("scroll", "Scroll the wheel. 1 notch ≈ 3 lines.",
            {"point": pt(),
             "direction": {"type": "string", "enum": ["down", "up"]},
-            "magnitude": {"type": "integer", "minimum": 1, "maximum": 20,
-                          "description": "wheel notches (1 notch ≈ 3 lines of text)"}},
+            "magnitude": {"type": "integer", "minimum": 1, "maximum": 20}},
            []),
-        fn("wait", "Wait for the UI to load or react. No parameters.", {}, []),
-        fn("finished", "The task is complete. Put a short summary in the message content. No parameters.", {}, []),
-        fn("call_user", "Cannot proceed without human help. Explain in the message content. No parameters.", {}, []),
+        fn("wait", "Wait for the UI to load.", {}, []),
+        fn("finished", "Task complete. Summarize briefly in the message content.", {}, []),
+        fn("call_user", "Stuck; need human help. Explain in the message content.", {}, []),
     ]
 
 
 TOOLS = _build_tools()
 
 USER_TEXT = (
-    "Please generate the next move according to the UI screenshot, "
-    "instruction and previous actions.\n\nInstruction: {inst}"
+    "Perform the next action according to the screenshot "
+    "and your action history.\n\nInstruction: {inst}"
 )
 # 第 2 步起的用户文字：不重复任务指令（指令已永久保留在历史首条消息里），省 token
 CONTINUE_TEXT = "Continue. Output the next action."
@@ -677,11 +660,11 @@ def mode_screenshot():
 
 
 DEFAULT_ANALYZE_PROMPT = (
-    "请详细分析这张屏幕截图。\n\n"
-    "1. 描述整体界面布局（顶部栏、侧边栏、主内容区、底部等）。\n"
-    "2. 逐一列出所有可见的可交互组件（按钮、输入框、图标、菜单项等），"
-    "并说明大致位置。\n\n"
-    "格式不限，简洁清晰即可。"
+    "Analyze this screenshot in detail:\n\n"
+    "1. Overall layout (top bar, sidebars, main area, bottom bar).\n"
+    "2. Every visible interactive element (buttons, inputs, icons, menus) "
+    "with its approximate position.\n\n"
+    "Answer in Chinese, concise and clear."
 )
 
 
@@ -856,14 +839,13 @@ def mode_click(client, instruction):
                 log_write(f"等待{sec}秒" + ("（解析失败）" if act is None else ""))
                 if act is None:
                     if use_tools:
-                        feedback = ("[系统反馈] 你上一步没有调用工具函数。"
-                                    "请调用一个工具执行下一步动作，"
-                                    "例如 click(point={'x': 500, 'y': 500})。")
+                        feedback = ("[System feedback] You called no tool. Call exactly one tool, "
+                                    "e.g. click(point={'x': 500, 'y': 500}).")
                     else:
-                        feedback = ("[系统反馈] 你上一步的回复未能解析出有效动作。"
-                                    "请严格按以下格式输出，动作必须来自动作空间：\n"
-                                    "Thought: ...\nAction: 动作名(参数=值)\n"
-                                    "例如：Action: click(point='<point>960 540</point>')")
+                        feedback = ("[System feedback] No valid action found in your last reply. "
+                                    "Output exactly one action from the action space:\n"
+                                    "Thought: ...\n"
+                                    "Action: click(point='<point>960 540</point>')")
                     log_write("已注入格式纠正反馈")
                 time.sleep(sec)
                 continue
@@ -883,8 +865,8 @@ def mode_click(client, instruction):
             if ok:
                 feedback = None
             else:
-                feedback = (f"[系统反馈] 上一步动作 {act} 未能执行：{desc}。"
-                            "请勿重复相同动作，重新观察截图并输出正确动作。")
+                feedback = (f"[System feedback] The last action {act} failed: {desc}. "
+                            "Do not repeat it; re-observe the screenshot and choose a different action.")
             time.sleep(1.0)  # 给界面反应时间，模型可用 wait() 要求更长等待
         else:
             print(f"已达到最大步数 {MAX_STEPS}，停止")
