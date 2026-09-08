@@ -8,8 +8,9 @@
 2. 默认走 **JSON Schema 工具调用**（OpenAI Function Calling 标准，`CALL_STYLE=tools`）：动作空间以 `tools` 参数下发、服务端自动套最优模板，模型返回结构化 `tool_calls`（坐标直接是 JSON 数字，零解析歧义）；`CALL_STYLE=text` 切回 `Thought: .../Action: ...` 文本协议（UI-TARS 系模型原生格式，解析带独立行兜底），端点拒绝 tools 时也会自动降级到文本协议
 3. 本地解析坐标，用 pyautogui 执行点击 / 双击 / 右键 / 拖拽 / 输入 / 滚动 / 快捷键
 4. 每步重新截图、携带**完整动作历史**（持续上下文，永不裁剪；任务指令只随第 1 步发送，之后用短句衔接），循环直到模型输出 `finished()`
-5. 上下文瘦身：历史截图可按 `HISTORY_IMG_MODE` 降质发送（`recent2` 只保留最近 2 张高清、更早的缩一半+低质量；`text_only` 历史不带图）；失败反馈只随当轮请求发送、不占历史；历史回复只保留去 `<think>` 思维链后的 Thought+Action（`KEEP_THINK=on` 可保留）
+5. 上下文瘦身：历史截图可按 `HISTORY_IMG_MODE` 降质发送（`recent2` 只保留最近 2 张高清、更早的缩一半+低质量；`text_only` 历史不带图），且只保留最近 `HISTORY_IMG_MAX` 张（默认 6，更早的退化为纯文本，prompt 不随步数无限膨胀）；失败反馈只随当轮请求发送、不占历史；历史回复只保留去 `<think>` 思维链后的 Thought+Action（`KEEP_THINK=on` 可保留）
 6. 自愈机制：动作执行失败（未知动作 / 缺参数 / 异常）会作为系统反馈注入下一轮请求，模型自我纠正；模型坐标越界时自动钳制到屏幕范围内
+7. 提速：动作后等画面稳定即继续（连续两帧一致即返回，上限 1.2s，不再固定 sleep 1s）；历史图编码结果缓存（同一张图不重复编码）；截图优先 mss；模型输出无法解析时等 5s 重试
 
 不依赖 UI Automation / 控件树枚举，任何界面（包括自绘、游戏外普通应用画面）都能操作，只要模型看得清。
 
@@ -48,6 +49,7 @@ cp .env.example .env
 | `COORD_NORM` | | `pixel`=绝对像素（官方权重默认）；`norm1000`=0~999 归一化（Qwen3-VL 系列原生即归一化坐标，用这个） |
 | `IMG_QUALITY` | | 发送截图的 JPEG 压缩质量（1~100），默认 `90`；也接受 `0.75` 这类比例写法（自动换算为 75） |
 | `HISTORY_IMG_MODE` | | 历史截图发送方式：`full`=全部按当前质量（默认）；`recent2`=最近 2 张高清、更早的降质（再缩一半、质量≤40）；`text_only`=历史不带图只留文字。坐标始终以当前截图为基准，历史图降质不影响定位 |
+| `HISTORY_IMG_MAX` | | 历史截图最多保留张数（最近 N 张，更早的退化为纯文本），默认 `6`；`0`=不限。长任务 prompt 大小封顶，prefill 不再随步数变慢 |
 | `KEEP_THINK` | | 历史回复是否保留 `<think>` 思维链：`off`=剥掉只留 Thought+Action（默认）；`on`=原样保留并随每步重发 |
 | `ENABLE_THINKING` | | 思考开关（请求层面）：留空=不发字段、跟随端点默认（默认）；`on`=请求开启思考；`off`=请求关闭思考（省 token） |
 | `ENABLE_THINKING_FIELD` | | 思考字段名：`enable_thinking`（默认）或 `enableThinking`，随端点而定 |

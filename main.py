@@ -65,6 +65,7 @@ ENABLE_THINKING = os.getenv('ENABLE_THINKING', '').strip().lower()  # 思考开�
 ENABLE_THINKING_FIELD = os.getenv('ENABLE_THINKING_FIELD', 'enable_thinking').strip()  # 思考字段名：enable_thinking | enableThinking（随端点而定）
 MAX_TOKENS = int(os.getenv('MAX_TOKENS', '1024'))  # 单次回复 token 上限（思维链也占用此额度，开思考时建议调大）
 CALL_STYLE = os.getenv('CALL_STYLE', 'tools').strip().lower()  # tools=JSON Schema 工具调用（多模型通用，默认） | text=Thought/Action 文本协议（UI-TARS 系）
+HISTORY_IMG_MAX = int(os.getenv('HISTORY_IMG_MAX', '6'))  # 历史截图最多保留张数（更早的退化为纯文本），0=不限
 
 if not (0 < IMG_SCALE <= 1.0):
     print("错误：IMG_SCALE 必须在 (0, 1] 范围内")
@@ -97,9 +98,13 @@ if MAX_TOKENS <= 0:
 if CALL_STYLE not in ('tools', 'text'):
     print("错误：CALL_STYLE 只能是 tools 或 text")
     sys.exit(1)
+if HISTORY_IMG_MAX < 0:
+    print("错误：HISTORY_IMG_MAX 不能为负数（0=不限）")
+    sys.exit(1)
 
 HIST_AGE_SCALE = 0.5    # 老化历史截图：在 IMG_SCALE 基础上再缩的倍数
 HIST_AGE_QUALITY = 40   # 老化历史截图：JPEG 质量上限
+UNKNOWN_WAIT = 5        # 模型输出无法解析时的重试等待秒数（画面没变，不用等满 WAIT_MAX）
 
 PHOTOS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'photos')
 LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'logs')
@@ -196,7 +201,8 @@ def _build_tools():
             "direction": {"type": "string", "enum": ["down", "up"]},
             "magnitude": {"type": "integer", "minimum": 1, "maximum": 20}},
            []),
-        fn("wait", "Wait for the UI to load.", {}, []),
+        fn("wait", f"Wait for the UI to load. Defaults to {WAIT_MAX}s; pass wait_sec for shorter.",
+           {"wait_sec": {"type": "integer", "minimum": 1, "maximum": WAIT_MAX}}, []),
         fn("finished", "Task complete. Summarize briefly in the message content.", {}, []),
         fn("call_user", "Stuck; need human help. Explain in the message content.", {}, []),
     ]
@@ -214,9 +220,57 @@ CONTINUE_TEXT = "Continue. Output the next action."
 
 # ── 截图与编码 ─────────────────────────────────────────
 
+try:
+    import mss  # 比 pyautogui（PIL ImageGrab）快 3~5 倍；settle 轮询也要截图，慢镜头会吃掉等待预算
+except ImportError:
+    mss = None
+_sct = None  # mss 实例必须复用：每次新建的 GDI 初始化 ~100ms，会吃掉全部提速
+
+
 def take_screenshot():
-    """全屏截图，返回 PIL Image。"""
+    """全屏截图，返回 PIL Image（优先 mss，未装/失败则退回 pyautogui）。"""
+    global _sct
+    if mss is not None:
+        for _attempt in (0, 1):  # 第二轮 = 屏幕拓扑变化（改分辨率/投屏）后重建实例再试
+            try:
+                if _sct is None:
+                    _sct = mss.MSS()  # mss.mss() 已弃用
+                raw = _sct.grab(_sct.monitors[1])  # 主屏，坐标系与 pyautogui 一致
+                if raw.size == pyautogui.size():
+                    return Image.frombytes('RGB', raw.size, raw.bgra, 'raw', 'BGRX')
+            except Exception:
+                pass
+            try:
+                _sct.close()
+            except Exception:
+                pass
+            _sct = None
     return pyautogui.screenshot()
+
+
+SETTLE_MAX = 1.2    # 动作后等画面稳定的时间上限（秒）
+SETTLE_POLL = 0.15  # 稳定检测的轮询间隔（秒）
+
+
+def _shot_sig(img):
+    """截图粗签名（32x18 灰度字节）：两帧签名一致 ≈ 画面已稳定。"""
+    return img.convert('L').resize((32, 18)).tobytes()
+
+
+def wait_settle():
+    """动作后的自适应等待：连续两帧一致即继续，上限 SETTLE_MAX 秒。
+
+    取代固定 sleep(1)：反应快的界面 ~0.2s 就进入下一步；动画中的界面
+    等到稳定再截屏，避免截到中间态旧画面让模型误判动作没生效。
+    """
+    prev = _shot_sig(take_screenshot())
+    t0 = time.time()
+    while time.time() - t0 < SETTLE_MAX:
+        time.sleep(SETTLE_POLL)
+        cur = _shot_sig(take_screenshot())
+        if cur == prev:
+            return
+        prev = cur
 
 
 def to_model_image(pil_img, save_path=None, scale=None, quality=None):
@@ -240,11 +294,16 @@ def to_model_image(pil_img, save_path=None, scale=None, quality=None):
 def build_history_messages(history):
     """把 history 记录重建为 messages（不含 system 与当前 user 消息）。
 
-    history 元素：{'role':'user','text':str,'shot':PIL.Image} 或 {'role':'assistant','text':str}
+    history 元素：{'role':'user','text':str,'shot':PIL.Image,'b64':str(当前质量编码，可选)}
+    或 {'role':'assistant','text':str}
     按 HISTORY_IMG_MODE 控制历史截图的发送质量：
       full      → 全部按当前质量发送
       recent2   → 最近 2 张按当前质量，更早的降质（再缩 HIST_AGE_SCALE 倍、质量上限 HIST_AGE_QUALITY）
       text_only → 历史一律不带图，只保留文字
+    HISTORY_IMG_MAX：最多保留最近 N 张历史图，更早的退化为纯文本
+    （长任务 prompt 不再随步数无限膨胀，prefill 时间随之封顶）。
+    编码结果缓存在条目上：同一张图不再每一步重复编码（实测第 15 步时
+    每步要白编 13 张降质图 ≈ 2s）。
     坐标换算永远以最后一张（当前步）截图为基准，历史图缩小不影响定位。
     返回 (messages, 降质图张数)。
     """
@@ -253,16 +312,21 @@ def build_history_messages(history):
     for m in history:
         if m['role'] == 'user':
             u += 1
-            if HISTORY_IMG_MODE == 'text_only':
+            fresh = n_user - u  # 0 = 最新一张历史图
+            if HISTORY_IMG_MODE == 'text_only' or (HISTORY_IMG_MAX and fresh >= HISTORY_IMG_MAX):
                 msgs.append({"role": "user",
                              "content": [{"type": "text", "text": m['text']}]})
                 continue
-            if HISTORY_IMG_MODE == 'full' or u > n_user - 2:  # 最近两张保持高清
-                b64h, _, _ = to_model_image(m['shot'])
+            if HISTORY_IMG_MODE == 'full' or fresh < 2:  # 最近两张保持高清
+                if 'b64' not in m:  # 该步为主图时的编码直接复用
+                    m['b64'] = to_model_image(m['shot'])[0]
+                b64h = m['b64']
             else:
-                b64h, _, _ = to_model_image(m['shot'],
-                                            scale=IMG_SCALE * HIST_AGE_SCALE,
-                                            quality=min(IMG_QUALITY, HIST_AGE_QUALITY))
+                if 'b64_aged' not in m:  # 降质编码只算一次，之后每步复用
+                    m['b64_aged'] = to_model_image(
+                        m['shot'], scale=IMG_SCALE * HIST_AGE_SCALE,
+                        quality=min(IMG_QUALITY, HIST_AGE_QUALITY))[0]
+                b64h = m['b64_aged']
                 n_aged += 1
             msgs.append({"role": "user", "content": [
                 {"type": "text", "text": m['text']},
@@ -569,9 +633,9 @@ def _loc(pt, W, H):
 
 
 def _paste(content):
-    time.sleep(0.2)
+    time.sleep(0.1)
     pyperclip.copy(content)
-    time.sleep(0.2)
+    time.sleep(0.1)
     mod = 'command' if platform.system() == 'Darwin' else 'ctrl'
     pyautogui.hotkey(mod, 'v')
 
@@ -587,7 +651,7 @@ def execute_action(act, args, W, H, paste_text=None):
         if not pt:
             return False, "click 缺少坐标参数"
         x, y = _loc(pt, W, H)
-        pyautogui.moveTo(x, y, duration=0.25)
+        pyautogui.moveTo(x, y, duration=0.05)
         pyautogui.click()
         return True, f"点击 ({x},{y})"
 
@@ -595,7 +659,7 @@ def execute_action(act, args, W, H, paste_text=None):
         if not pt:
             return False, "left_double 缺少坐标参数"
         x, y = _loc(pt, W, H)
-        pyautogui.moveTo(x, y, duration=0.25)
+        pyautogui.moveTo(x, y, duration=0.05)
         pyautogui.doubleClick()
         return True, f"双击 ({x},{y})"
 
@@ -603,7 +667,7 @@ def execute_action(act, args, W, H, paste_text=None):
         if not pt:
             return False, "right_single 缺少坐标参数"
         x, y = _loc(pt, W, H)
-        pyautogui.moveTo(x, y, duration=0.25)
+        pyautogui.moveTo(x, y, duration=0.05)
         pyautogui.click(button='right')
         return True, f"右键 ({x},{y})"
 
@@ -652,7 +716,7 @@ def execute_action(act, args, W, H, paste_text=None):
         mag = max(1, min(mag, 20))
         if pt:
             x, y = _loc(pt, W, H)
-            pyautogui.moveTo(x, y, duration=0.2)
+            pyautogui.moveTo(x, y, duration=0.05)
         # Windows 的 mouse_event 滚轮 dwData 单位是 1/120 格（WHEEL_DELTA），
         # pyautogui 不做换算直接透传，scroll(5) 实际只滚 5/120 格 ≈ 几像素。
         # 乘 120 后 magnitude=1 恰好一格滚轮（约 3 行文本）。
@@ -730,7 +794,8 @@ def mode_click(client, instruction):
     RUN_DIR = os.path.join(PHOTOS_DIR, f"run_{timestamp}")
     os.makedirs(RUN_DIR, exist_ok=True)
 
-    # 轮次记录，永不裁剪：user 项 {'role','text'(不含反馈),'shot'(原始PIL截图)}；assistant 项 {'role','text'(去 think 后的 Thought+Action)}
+    # 轮次记录，永不裁剪：user 项 {'role','text'(不含反馈),'shot'(原始PIL截图),'b64'(当前质量编码缓存)}；
+    # assistant 项 {'role','text'(去 think 后的 Thought+Action)}
     history = []
     feedback = None  # 失败反馈只随当前请求发送、不写入历史，成功后清空
     use_tools = (CALL_STYLE == 'tools')  # 端点拒绝 tools 时自动降级为文本协议
@@ -831,7 +896,7 @@ def mode_click(client, instruction):
             # 持续上下文：完整保留所有轮次，永不裁剪
             # （user 存不含反馈的文字+原始截图；assistant 默认存去 think 后的 Thought+Action，
             #   KEEP_THINK=on 时保留原始输出、思维链随每步重发；日志 [模型原文] 始终记全量）
-            history.append({'role': 'user', 'text': base_text, 'shot': shot})
+            history.append({'role': 'user', 'text': base_text, 'shot': shot, 'b64': b64})
             history.append({'role': 'assistant',
                             'text': hist_text if KEEP_THINK == 'on' else strip_think(hist_text)})
             feedback = None  # 本轮反馈已随消息注入，用后即清
@@ -847,8 +912,10 @@ def mode_click(client, instruction):
                 break
 
             if act is None or act == 'wait':
-                sec = WAIT_MAX
-                if act == 'wait':
+                if act is None:
+                    sec = UNKNOWN_WAIT  # 解析失败：画面没变，稍候换个姿势重试
+                else:
+                    sec = WAIT_MAX
                     try:
                         sec = min(WAIT_MAX, max(1, int(float(args.get('wait_sec') or WAIT_MAX))))
                     except (TypeError, ValueError):
@@ -885,7 +952,7 @@ def mode_click(client, instruction):
             else:
                 feedback = (f"[System feedback] The last action {act} failed: {desc}. "
                             "Do not repeat it; re-observe the screenshot and choose a different action.")
-            time.sleep(1.0)  # 给界面反应时间，模型可用 wait() 要求更长等待
+            wait_settle()  # 画面稳定即进入下一步；模型可用 wait() 要求更长等待
         else:
             print(f"已达到最大步数 {MAX_STEPS}，停止")
             log_write(f"达到最大步数 {MAX_STEPS}")
