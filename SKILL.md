@@ -19,7 +19,7 @@ python main.py --screenshot         # 仅截图
 ## 工作流程
 
 1. 截取全屏发给 UI-TARS
-2. 模型输出 `Thought: ...` + `Action: click(point='(x,y)')`，坐标由模型直接给出（绝对像素）；解析带兜底，调用独立成行也能识别（兼容 gui-plus 等模型）
+2. 默认 JSON Schema 工具调用（`tools` 参数下发动作空间，模型返回结构化 `tool_calls`）；`CALL_STYLE=text` 切回 UI-TARS 文本协议（解析带独立行兜底）
 3. 本地解析并执行动作，每步携带完整动作历史（持续上下文，永不裁剪；任务指令只随第 1 步发送，历史截图可按 `HISTORY_IMG_MODE` 降质省 token，历史回复已去思维链），循环直到 `finished()`
 
 ## 配置
@@ -36,6 +36,7 @@ python main.py --screenshot         # 仅截图
 - `KEEP_THINK` — 历史回复是否保留 `<think>` 思维链（`off` 默认剥掉 / `on` 保留重发）
 - `ENABLE_THINKING` — 思考开关（请求层面）：留空跟随端点默认 / `on` 开思考 / `off` 关思考；字段名用 `ENABLE_THINKING_FIELD` 选 `enable_thinking`（默认）或 `enableThinking`
 - `MAX_TOKENS` — 单次回复 token 上限（默认 1024，开思考时建议调大）
+- `CALL_STYLE` — 调用风格：`tools`（默认，JSON 工具调用，多模型通用）/ `text`（UI-TARS 文本协议）
 
 ## 示例
 

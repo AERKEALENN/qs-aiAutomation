@@ -5,7 +5,7 @@
 ## 工作原理
 
 1. 截取全屏 → 作为图像发给 UI-TARS
-2. 模型输出 `Thought: ...` + `Action: click(point='(x,y)')` 等结构化动作，**坐标由模型直接给出**（绝对像素）；解析带兜底——调用独立成行也能识别（兼容 gui-plus 等把 Action 行写成自然语言描述的模型）
+2. 默认走 **JSON Schema 工具调用**（OpenAI Function Calling 标准，`CALL_STYLE=tools`）：动作空间以 `tools` 参数下发、服务端自动套最优模板，模型返回结构化 `tool_calls`（坐标直接是 JSON 数字，零解析歧义）；`CALL_STYLE=text` 切回 `Thought: .../Action: ...` 文本协议（UI-TARS 系模型原生格式，解析带独立行兜底），端点拒绝 tools 时也会自动降级到文本协议
 3. 本地解析坐标，用 pyautogui 执行点击 / 双击 / 右键 / 拖拽 / 输入 / 滚动 / 快捷键
 4. 每步重新截图、携带**完整动作历史**（持续上下文，永不裁剪；任务指令只随第 1 步发送，之后用短句衔接），循环直到模型输出 `finished()`
 5. 上下文瘦身：历史截图可按 `HISTORY_IMG_MODE` 降质发送（`recent2` 只保留最近 2 张高清、更早的缩一半+低质量；`text_only` 历史不带图）；失败反馈只随当轮请求发送、不占历史；历史回复只保留去 `<think>` 思维链后的 Thought+Action（`KEEP_THINK=on` 可保留）
@@ -52,6 +52,7 @@ cp .env.example .env
 | `ENABLE_THINKING` | | 思考开关（请求层面）：留空=不发字段、跟随端点默认（默认）；`on`=请求开启思考；`off`=请求关闭思考（省 token） |
 | `ENABLE_THINKING_FIELD` | | 思考字段名：`enable_thinking`（默认）或 `enableThinking`，随端点而定 |
 | `MAX_TOKENS` | | 单次回复 token 上限，默认 `1024`；开启思考时思维链也占用此额度，建议调大 |
+| `CALL_STYLE` | | 调用风格：`tools`=JSON Schema 工具调用（OpenAI Function Calling 标准，多模型通用，默认）；`text`=Thought/Action 文本协议（UI-TARS 系模型）。端点拒绝 tools 时自动降级 |
 
 ### 4. 使用
 

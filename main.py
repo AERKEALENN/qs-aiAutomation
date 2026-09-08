@@ -11,6 +11,7 @@ QSai 桌面自动化 - 基于 UI-TARS 视觉大模型的桌面操作工具
 import os
 import re
 import io
+import json
 import sys
 import time
 import base64
@@ -59,6 +60,7 @@ KEEP_THINK = os.getenv('KEEP_THINK', 'off').strip().lower()  # on=历史保留 <
 ENABLE_THINKING = os.getenv('ENABLE_THINKING', '').strip().lower()  # 思考开关：''=不发字段(端点默认) | on=请求开思考 | off=请求关思考
 ENABLE_THINKING_FIELD = os.getenv('ENABLE_THINKING_FIELD', 'enable_thinking').strip()  # 思考字段名：enable_thinking | enableThinking（随端点而定）
 MAX_TOKENS = int(os.getenv('MAX_TOKENS', '1024'))  # 单次回复 token 上限（思维链也占用此额度，开思考时建议调大）
+CALL_STYLE = os.getenv('CALL_STYLE', 'tools').strip().lower()  # tools=JSON Schema 工具调用（多模型通用，默认） | text=Thought/Action 文本协议（UI-TARS 系）
 
 if not (0 < IMG_SCALE <= 1.0):
     print("错误：IMG_SCALE 必须在 (0, 1] 范围内")
@@ -87,6 +89,9 @@ if ENABLE_THINKING_FIELD not in ('enable_thinking', 'enableThinking'):
     sys.exit(1)
 if MAX_TOKENS <= 0:
     print("错误：MAX_TOKENS 必须为正整数")
+    sys.exit(1)
+if CALL_STYLE not in ('tools', 'text'):
+    print("错误：CALL_STYLE 只能是 tools 或 text")
     sys.exit(1)
 
 HIST_AGE_SCALE = 0.5    # 老化历史截图：在 IMG_SCALE 基础上再缩的倍数
@@ -130,14 +135,67 @@ Action: ...
 # 坐标约定随 COORD_NORM 注入：UI-TARS 原生像素；Qwen3-VL 系列原生 0~999 归一化。
 # 明示坐标系，避免模型按训练习惯猜（猜错 = 点击系统性偏移）。
 if COORD_NORM == 'norm1000':
-    SYSTEM_PROMPT += (
-        "\n## Coordinate Format\n"
-        "- Coordinates in actions are normalized to the 0~999 range relative to "
-        "the screenshot you receive (0 = left/top edge, 999 = right/bottom edge).")
+    _COORD_FORMAT = ("\n## Coordinate Format\n"
+                     "- Coordinates in actions are normalized to the 0~999 range relative to "
+                     "the screenshot you receive (0 = left/top edge, 999 = right/bottom edge).")
+    _COORD_SPEC = ("Coordinates are normalized to the 0~999 range relative to the "
+                   "screenshot (0 = left/top edge, 999 = right/bottom edge).")
 else:
-    SYSTEM_PROMPT += (
-        "\n## Coordinate Format\n"
-        "- Coordinates in actions are absolute pixels on the screenshot you receive.")
+    _COORD_FORMAT = ("\n## Coordinate Format\n"
+                     "- Coordinates in actions are absolute pixels on the screenshot you receive.")
+    _COORD_SPEC = "Coordinates are absolute pixels on the screenshot."
+SYSTEM_PROMPT += _COORD_FORMAT
+
+# tools 调用风格的 system prompt：动作空间由 API 的 tools 参数下发
+#（服务端自动套最优模板），这里只保留任务框架与坐标约定。
+SYSTEM_PROMPT_TOOLS = """You are a GUI agent. You are given a task and your action history, with screenshots. Complete the task step by step by calling one of the provided tool functions.
+
+## Note
+- State your reasoning briefly in Chinese in the message content, then call exactly one tool.
+- finished = the task is complete; call_user = you need human help; wait = the UI is not ready yet.
+""" + _COORD_FORMAT
+
+
+def _build_tools():
+    """动作空间 → OpenAI tools JSON Schema（CALL_STYLE=tools 时随请求发送）。"""
+    def pt():
+        return {"type": "object",
+                "properties": {"x": {"type": "number"}, "y": {"type": "number"}},
+                "required": ["x", "y"],
+                "description": _COORD_SPEC}
+    def fn(name, desc, props=None, req=None):
+        return {"type": "function", "function": {
+            "name": name, "description": desc,
+            "parameters": {"type": "object", "properties": props or {},
+                           "required": req or []}}}
+    return [
+        fn("click", "Move the mouse to the point and left-click once.",
+           {"point": pt()}, ["point"]),
+        fn("left_double", "Move the mouse to the point and double-click.",
+           {"point": pt()}, ["point"]),
+        fn("right_single", "Move the mouse to the point and right-click once.",
+           {"point": pt()}, ["point"]),
+        fn("drag", "Press and hold at start_point, drag to end_point, then release.",
+           {"start_point": pt(), "end_point": pt()}, ["start_point", "end_point"]),
+        fn("hotkey", "Press a key combination.",
+           {"key": {"type": "string",
+                    "description": "Keys separated by spaces, e.g. 'ctrl a', 'enter', 'winleft'"}},
+           ["key"]),
+        fn("type", "Type text content at the current focus (clipboard paste, supports Chinese).",
+           {"content": {"type": "string"}}, ["content"]),
+        fn("scroll", "Scroll the mouse wheel.",
+           {"point": pt(),
+            "direction": {"type": "string", "enum": ["down", "up"]},
+            "magnitude": {"type": "integer", "minimum": 1, "maximum": 20,
+                          "description": "wheel notches (1 notch ≈ 3 lines of text)"}},
+           []),
+        fn("wait", "Wait for the UI to load or react. No parameters.", {}, []),
+        fn("finished", "The task is complete. Put a short summary in the message content. No parameters.", {}, []),
+        fn("call_user", "Cannot proceed without human help. Explain in the message content. No parameters.", {}, []),
+    ]
+
+
+TOOLS = _build_tools()
 
 USER_TEXT = (
     "Please generate the next move according to the UI screenshot, "
@@ -208,8 +266,12 @@ def build_history_messages(history):
     return msgs, n_aged
 
 
-def call_model(client, messages, label=""):
-    """调用模型。返回 (回复文本, token用量dict或None, 耗时秒)。"""
+def call_model(client, messages, label="", tools=None):
+    """调用模型。返回 (assistant message 对象, token用量dict或None, 耗时秒)。
+
+    tools 非空时按 OpenAI Function Calling 标准随请求发送 JSON Schema
+    工具定义，响应的 tool_calls 由调用方从 message 对象上读取。
+    """
     print(f"[API] {label} 请求 {MODEL} (超时 {API_TIMEOUT}s) ...")
     t0 = time.time()
     kwargs = {
@@ -219,6 +281,9 @@ def call_model(client, messages, label=""):
         'max_tokens': MAX_TOKENS,
         'timeout': API_TIMEOUT,
     }
+    if tools:
+        kwargs['tools'] = tools
+        kwargs['tool_choice'] = 'auto'
     if ENABLE_THINKING:  # ''=不发思考字段、跟随端点默认；on/off 才显式发送
         kwargs['extra_body'] = {ENABLE_THINKING_FIELD: ENABLE_THINKING == 'on'}
     resp = client.chat.completions.create(**kwargs)
@@ -239,7 +304,7 @@ def call_model(client, messages, label=""):
             cached = getattr(details, 'cached_tokens', None)
             if cached:
                 usage_d['cached'] = cached
-    return (resp.choices[0].message.content or '').strip(), usage_d, cost
+    return resp.choices[0].message, usage_d, cost
 
 
 # ── 模型输出解析 ────────────────────────────────────────
@@ -368,6 +433,34 @@ def parse_args(s):
             v = v[1:-1]
         args[k] = v
     return args
+
+
+def _parse_tool_args(raw):
+    """tool_call.arguments（JSON 字符串）→ 参数 dict。
+
+    正常是 JSON 对象；数组按裸坐标处理；解析失败退回 k=v 文本
+    解析（parse_args），仍不行就整串当裸参数——extract_point 会兜底。
+    """
+    if not raw or not str(raw).strip():
+        return {}
+    s = str(raw).strip()
+    try:
+        v = json.loads(s)
+        if isinstance(v, dict):
+            return v
+        if isinstance(v, (list, tuple)):
+            return {'_pos': [str(x) for x in v]}
+        return {'_pos': [s]}
+    except (ValueError, TypeError):
+        pass
+    parsed = parse_args(s)
+    return parsed if parsed else {'_pos': [s]}
+
+
+def _looks_like_tools_error(e):
+    """端点拒绝 tools 参数的典型特征（本地 vLLM 未开工具解析、网关不支持等）。"""
+    low = str(e).lower()
+    return 'tool' in low or 'error code: 400' in low or 'error code: 422' in low
 
 
 # 坐标参数名的兼容别名（官方 point / Qwen 风格 start_box 等）
@@ -578,7 +671,8 @@ def mode_analyze(client, custom_question=None):
         {"type": "text", "text": prompt},
         {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
     ]}]
-    description, _, _ = call_model(client, messages, label="分析")
+    msg, _, _ = call_model(client, messages, label="分析")
+    description = (msg.content or '').strip()
     print(f"截图路径：{view_path}")
     print(f"模型描述：{description}")
 
@@ -599,7 +693,7 @@ def mode_click(client, instruction):
     log_write(f"时间: {timestamp}")
     log_write(f"目标: {instruction}")
     log_write(f"模型: {MODEL}    端点: {_mask_url(API_BASE)}")
-    log_write(f"配置: COORD_NORM={COORD_NORM}  IMG_SCALE={IMG_SCALE}  IMG_QUALITY={IMG_QUALITY}  "
+    log_write(f"配置: CALL_STYLE={CALL_STYLE}  COORD_NORM={COORD_NORM}  IMG_SCALE={IMG_SCALE}  IMG_QUALITY={IMG_QUALITY}  "
               f"HISTORY_IMG_MODE={HISTORY_IMG_MODE}  KEEP_THINK={KEEP_THINK}  "
               f"ENABLE_THINKING={ENABLE_THINKING or '未发送'}  MAX_TOKENS={MAX_TOKENS}  "
               f"MAX_STEPS={MAX_STEPS}  API_WAIT_MAX={WAIT_MAX}  API_TIMEOUT={API_TIMEOUT}")
@@ -613,6 +707,7 @@ def mode_click(client, instruction):
     # 轮次记录，永不裁剪：user 项 {'role','text'(不含反馈),'shot'(原始PIL截图)}；assistant 项 {'role','text'(去 think 后的 Thought+Action)}
     history = []
     feedback = None  # 失败反馈只随当前请求发送、不写入历史，成功后清空
+    use_tools = (CALL_STYLE == 'tools')  # 端点拒绝 tools 时自动降级为文本协议
     stats = {'steps': 0, 'api_calls': 0, 'api_time': 0.0, 'tokens': 0}
     run_t0 = time.time()
     try:
@@ -647,28 +742,63 @@ def mode_click(client, instruction):
                 {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
             ]}
             hist_msgs, n_aged = build_history_messages(history)
-            messages = [{"role": "system", "content": SYSTEM_PROMPT}] + hist_msgs + [user_msg]
+            sys_prompt = SYSTEM_PROMPT_TOOLS if use_tools else SYSTEM_PROMPT
+            messages = [{"role": "system", "content": sys_prompt}] + hist_msgs + [user_msg]
             log_write(f"[请求] 消息 {len(messages)} 条（system 1 + 历史 {len(hist_msgs)} + user 1"
-                      + (f"，历史降质图 {n_aged} 张" if n_aged else "") + "）")
+                      + (f"，历史降质图 {n_aged} 张" if n_aged else "")
+                      + (f"，tools {len(TOOLS)} 个" if use_tools else "") + "）")
 
             try:
-                text, usage, api_cost = call_model(client, messages, label=f"步骤{step}")
+                msg, usage, api_cost = call_model(client, messages, label=f"步骤{step}",
+                                                  tools=TOOLS if use_tools else None)
             except pyautogui.FailSafeException:
                 raise
             except Exception as e:
-                print(f"[错误] 模型请求失败：{e}")
-                log_write(f"[API失败] {type(e).__name__}: {e}")
-                time.sleep(2)
-                continue
+                # 端点不支持 tools（本地 vLLM 未开 --enable-auto-tool-choice 等）→ 降级文本协议
+                if use_tools and _looks_like_tools_error(e):
+                    use_tools = False
+                    print("[降级] 端点不支持 tools 参数，改用文本协议重试")
+                    log_write(f"[降级] tools 请求被拒（{type(e).__name__}: {e}），本轮起改用文本协议")
+                    try:
+                        messages[0] = {"role": "system", "content": SYSTEM_PROMPT}
+                        msg, usage, api_cost = call_model(client, messages, label=f"步骤{step}")
+                    except pyautogui.FailSafeException:
+                        raise
+                    except Exception as e2:
+                        print(f"[错误] 模型请求失败：{e2}")
+                        log_write(f"[API失败] {type(e2).__name__}: {e2}")
+                        time.sleep(2)
+                        continue
+                else:
+                    print(f"[错误] 模型请求失败：{e}")
+                    log_write(f"[API失败] {type(e).__name__}: {e}")
+                    time.sleep(2)
+                    continue
 
             stats['api_calls'] += 1
             stats['api_time'] += api_cost
             if usage and usage.get('total'):
                 stats['tokens'] += usage['total']
             log_write(f"[API] 耗时 {api_cost:.1f}s  tokens: {usage if usage else '端点未返回用量'}")
-            log_write(f"[模型原文]\n<<<\n{text}\n>>>")
-            thought, act, args = parse_model_output(text)
-            log_write(f"[解析] 动作={act}  参数={args}")
+
+            # tools 模式：tool_calls 优先（结构化，零解析歧义）；没有则退回文本解析
+            text = (getattr(msg, 'content', None) or '').strip()
+            tool_calls = getattr(msg, 'tool_calls', None) or []
+            if tool_calls:
+                fn = getattr(tool_calls[0], 'function', None)
+                act = (getattr(fn, 'name', '') or '').strip().lower()
+                raw_args = (getattr(fn, 'arguments', None) or '').strip()
+                args = _parse_tool_args(raw_args)
+                thought = strip_think(text)
+                log_write(f"[模型原文]\n<<<\n{text}\n[tool_call] {act}({raw_args})\n>>>")
+                log_write(f"[解析] 动作={act}  参数={args}")
+                hist_text = ((f"Thought: {thought}\n" if thought else '')
+                             + f"Action: {act}({raw_args})")
+            else:
+                log_write(f"[模型原文]\n<<<\n{text}\n>>>")
+                thought, act, args = parse_model_output(text)
+                log_write(f"[解析] 动作={act}  参数={args}")
+                hist_text = text
             if thought:
                 print(f"[思考] {thought}")
 
@@ -677,7 +807,7 @@ def mode_click(client, instruction):
             #   KEEP_THINK=on 时保留原始输出、思维链随每步重发；日志 [模型原文] 始终记全量）
             history.append({'role': 'user', 'text': base_text, 'shot': shot})
             history.append({'role': 'assistant',
-                            'text': text if KEEP_THINK == 'on' else strip_think(text)})
+                            'text': hist_text if KEEP_THINK == 'on' else strip_think(hist_text)})
             feedback = None  # 本轮反馈已随消息注入，用后即清
 
             if act in ('finished', 'finish', 'done'):
@@ -700,10 +830,15 @@ def mode_click(client, instruction):
                 print(f"[等待] {sec}秒" + ("（模型未输出有效动作）" if act is None else ""))
                 log_write(f"等待{sec}秒" + ("（解析失败）" if act is None else ""))
                 if act is None:
-                    feedback = ("[系统反馈] 你上一步的回复未能解析出有效动作。"
-                                "请严格按以下格式输出，动作必须来自动作空间：\n"
-                                "Thought: ...\nAction: 动作名(参数=值)\n"
-                                "例如：Action: click(point='<point>960 540</point>')")
+                    if use_tools:
+                        feedback = ("[系统反馈] 你上一步没有调用工具函数。"
+                                    "请调用一个工具执行下一步动作，"
+                                    "例如 click(point={'x': 500, 'y': 500})。")
+                    else:
+                        feedback = ("[系统反馈] 你上一步的回复未能解析出有效动作。"
+                                    "请严格按以下格式输出，动作必须来自动作空间：\n"
+                                    "Thought: ...\nAction: 动作名(参数=值)\n"
+                                    "例如：Action: click(point='<point>960 540</point>')")
                     log_write("已注入格式纠正反馈")
                 time.sleep(sec)
                 continue
