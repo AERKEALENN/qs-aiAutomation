@@ -325,6 +325,23 @@ def strip_think(text):
     return re.sub(r'<think>.*?(?:</think>|\Z)', '', text, flags=re.DOTALL).strip()
 
 
+def _thought_from_text(text):
+    """tools 模式：从伴随 tool_call 的文本内容提取思考段。
+
+    动作以 tool_call 为准，文本里自带的 Action 行必须剔除：否则写进历史
+    后同一动作出现两遍（Thought 段一份 + 合成的 Action 一份），模型模仿
+    历史就会开始每轮输出两遍 Action（实测发生过）。
+    """
+    t = strip_think(text).strip()
+    if not t:
+        return ''
+    m = re.search(r'Thought\s*[:：]\s*(.*?)(?=\n\s*Action\b|\Z)', t,
+                  re.DOTALL | re.IGNORECASE)
+    if m:
+        return m.group(1).strip()
+    return re.sub(r'(?im)^[ \t]*Action\s*[:：][^\n]*$', '', t).strip()
+
+
 # 解析兜底时只认这些动作名（execute_action 支持的全部别名），防止把普通文字误判成动作
 KNOWN_ACTIONS = frozenset((
     'click', 'left_single', 'left_click', 'tap',
@@ -363,6 +380,8 @@ def parse_model_output(text):
     """解析 'Thought: ... / Action: name(k=v, ...)' 输出。
 
     返回 (thought, action_name, args_dict)。
+    参数串优先按 JSON 解析（tools 训练的模型即使改用文本输出，
+    也常写 name({"point": [x, y], ...})），非 JSON 再退回 k=v 解析。
     """
     text = strip_think(text)  # 先剥思维链再解析
 
@@ -394,7 +413,7 @@ def parse_model_output(text):
                 if depth == 0:
                     end = i
                     break
-        args = parse_args(text[start:end] if end is not None else text[start:])
+        args = _parse_tool_args(text[start:end] if end is not None else text[start:])
     return thought, action_name, args
 
 
@@ -405,7 +424,7 @@ def parse_args(s):
     裸列表坐标，按逗号硬切会把一个坐标拆成两个残片、凑不出 (x, y)。
     """
     parts, buf, quote = [], '', None
-    depth = 0  # 方括号/圆括号深度，>0 时的逗号属于坐标内部
+    depth = 0  # 括号深度（含花括号），>0 时的逗号属于内部
     for ch in s:
         if quote:
             buf += ch
@@ -414,10 +433,10 @@ def parse_args(s):
         elif ch in ('"', "'"):
             quote = ch
             buf += ch
-        elif ch in '([':
+        elif ch in '([{':
             depth += 1
             buf += ch
-        elif ch in ')]':
+        elif ch in ')]}':
             depth = max(0, depth - 1)
             buf += ch
         elif ch == ',' and depth == 0:
@@ -796,7 +815,7 @@ def mode_click(client, instruction):
                 act = (getattr(fn, 'name', '') or '').strip().lower()
                 raw_args = (getattr(fn, 'arguments', None) or '').strip()
                 args = _parse_tool_args(raw_args)
-                thought = strip_think(text)
+                thought = _thought_from_text(text)
                 log_write(f"[模型原文]\n<<<\n{text}\n[tool_call] {act}({raw_args})\n>>>")
                 log_write(f"[解析] 动作={act}  参数={args}")
                 hist_text = ((f"Thought: {thought}\n" if thought else '')
