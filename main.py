@@ -54,6 +54,11 @@ IMG_SCALE = float(os.getenv('IMG_SCALE', '1.0'))        # 发给模型的截图�
 IMG_QUALITY = int(os.getenv('IMG_QUALITY', '90'))       # JPEG 压缩质量（1~100，越高越清晰）
 COORD_NORM = os.getenv('COORD_NORM', 'pixel')           # pixel=绝对像素 | norm1000=0~999 归一化
 HISTORY_IMG_MODE = os.getenv('HISTORY_IMG_MODE', 'full')  # 历史截图：full=全质量 | recent2=最近2张高清其余降质 | text_only=历史不带图
+KEEP_THINK = os.getenv('KEEP_THINK', 'off').strip().lower()  # on=历史保留 <think> 思维链随每步重发 | off=剥掉（默认）
+
+ENABLE_THINKING = os.getenv('ENABLE_THINKING', '').strip().lower()  # 思考开关：''=不发字段(端点默认) | on=请求开思考 | off=请求关思考
+ENABLE_THINKING_FIELD = os.getenv('ENABLE_THINKING_FIELD', 'enable_thinking').strip()  # 思考字段名：enable_thinking | enableThinking（随端点而定）
+MAX_TOKENS = int(os.getenv('MAX_TOKENS', '1024'))  # 单次回复 token 上限（思维链也占用此额度，开思考时建议调大）
 
 if not (0 < IMG_SCALE <= 1.0):
     print("错误：IMG_SCALE 必须在 (0, 1] 范围内")
@@ -66,6 +71,22 @@ if COORD_NORM not in ('pixel', 'norm1000'):
     sys.exit(1)
 if HISTORY_IMG_MODE not in ('full', 'recent2', 'text_only'):
     print("错误：HISTORY_IMG_MODE 只能是 full / recent2 / text_only")
+    sys.exit(1)
+if KEEP_THINK not in ('on', 'off'):
+    print("错误：KEEP_THINK 只能是 on 或 off")
+    sys.exit(1)
+if ENABLE_THINKING in ('true', '1', 'yes'):
+    ENABLE_THINKING = 'on'
+elif ENABLE_THINKING in ('false', '0', 'no'):
+    ENABLE_THINKING = 'off'
+if ENABLE_THINKING not in ('', 'on', 'off'):
+    print("错误：ENABLE_THINKING 只能是 on / off / 留空（留空=不发该字段，跟随端点默认）")
+    sys.exit(1)
+if ENABLE_THINKING_FIELD not in ('enable_thinking', 'enableThinking'):
+    print("错误：ENABLE_THINKING_FIELD 只能是 enable_thinking 或 enableThinking")
+    sys.exit(1)
+if MAX_TOKENS <= 0:
+    print("错误：MAX_TOKENS 必须为正整数")
     sys.exit(1)
 
 HIST_AGE_SCALE = 0.5    # 老化历史截图：在 IMG_SCALE 基础上再缩的倍数
@@ -179,13 +200,16 @@ def call_model(client, messages, label=""):
     """调用模型。返回 (回复文本, token用量dict或None, 耗时秒)。"""
     print(f"[API] {label} 请求 {MODEL} (超时 {API_TIMEOUT}s) ...")
     t0 = time.time()
-    resp = client.chat.completions.create(
-        model=MODEL,
-        messages=messages,
-        temperature=0.0,
-        max_tokens=1024,
-        timeout=API_TIMEOUT,
-    )
+    kwargs = {
+        'model': MODEL,
+        'messages': messages,
+        'temperature': 0.0,
+        'max_tokens': MAX_TOKENS,
+        'timeout': API_TIMEOUT,
+    }
+    if ENABLE_THINKING:  # ''=不发思考字段、跟随端点默认；on/off 才显式发送
+        kwargs['extra_body'] = {ENABLE_THINKING_FIELD: ENABLE_THINKING == 'on'}
+    resp = client.chat.completions.create(**kwargs)
     cost = time.time() - t0
     print(f"[API] {label} 响应耗时 {cost:.1f}s")
     usage = getattr(resp, 'usage', None)
@@ -513,8 +537,9 @@ def mode_click(client, instruction):
     log_write(f"目标: {instruction}")
     log_write(f"模型: {MODEL}    端点: {_mask_url(API_BASE)}")
     log_write(f"配置: COORD_NORM={COORD_NORM}  IMG_SCALE={IMG_SCALE}  IMG_QUALITY={IMG_QUALITY}  "
-              f"HISTORY_IMG_MODE={HISTORY_IMG_MODE}  MAX_STEPS={MAX_STEPS}  "
-              f"API_WAIT_MAX={WAIT_MAX}  API_TIMEOUT={API_TIMEOUT}")
+              f"HISTORY_IMG_MODE={HISTORY_IMG_MODE}  KEEP_THINK={KEEP_THINK}  "
+              f"ENABLE_THINKING={ENABLE_THINKING or '未发送'}  MAX_TOKENS={MAX_TOKENS}  "
+              f"MAX_STEPS={MAX_STEPS}  API_WAIT_MAX={WAIT_MAX}  API_TIMEOUT={API_TIMEOUT}")
     log_write(f"屏幕: {sw}x{sh}")
     log_write("=" * 56)
 
@@ -585,10 +610,11 @@ def mode_click(client, instruction):
                 print(f"[思考] {thought}")
 
             # 持续上下文：完整保留所有轮次，永不裁剪
-            # （user 存不含反馈的文字+原始截图；assistant 存去 think 后的 Thought+Action——
-            #   思维链对后续决策无用，每步重发纯属浪费；日志 [模型原文] 仍记全量）
+            # （user 存不含反馈的文字+原始截图；assistant 默认存去 think 后的 Thought+Action，
+            #   KEEP_THINK=on 时保留原始输出、思维链随每步重发；日志 [模型原文] 始终记全量）
             history.append({'role': 'user', 'text': base_text, 'shot': shot})
-            history.append({'role': 'assistant', 'text': strip_think(text)})
+            history.append({'role': 'assistant',
+                            'text': text if KEEP_THINK == 'on' else strip_think(text)})
             feedback = None  # 本轮反馈已随消息注入，用后即清
 
             if act in ('finished', 'finish', 'done'):
