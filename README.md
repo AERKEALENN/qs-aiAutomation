@@ -1,12 +1,17 @@
 # QSai 桌面自动化
 
-基于视觉大模型的桌面自动化工具。自动截图、识别界面、模拟点击，完成多步骤桌面操作。
+基于 [UI-TARS-1.5-7B](https://github.com/bytedance/UI-TARS) 视觉大模型的桌面自动化工具。模型直接看截图定位坐标并决定动作，完成多步骤桌面操作。
 
 ## 工作原理
 
-1. 截取全屏 → 用 UI Automation 枚举可见控件 → 在截图上叠加红色框 + 绿色编号（Set-of-Marks）
-2. AI 直接根据编号选择目标控件并决定动作（左键 / 右键 / 粘贴 / 滚动等）
-3. 执行动作 → 循环直到任务完成
+1. 截取全屏 → 作为图像发给 UI-TARS
+2. 模型输出 `Thought: ...` + `Action: click(point='(x,y)')` 等结构化动作，**坐标由模型直接给出**（绝对像素）
+3. 本地解析坐标，用 pyautogui 执行点击 / 双击 / 右键 / 拖拽 / 输入 / 滚动 / 快捷键
+4. 每步重新截图、携带**完整动作历史**（持续上下文，永不裁剪；任务指令只随第 1 步发送，之后用短句衔接），循环直到模型输出 `finished()`
+5. 上下文瘦身：历史截图可按 `HISTORY_IMG_MODE` 降质发送（`recent2` 只保留最近 2 张高清、更早的缩一半+低质量；`text_only` 历史不带图）；失败反馈只随当轮请求发送、不占历史；历史回复只保留去 `<think>` 思维链后的 Thought+Action
+6. 自愈机制：动作执行失败（未知动作 / 缺参数 / 异常）会作为系统反馈注入下一轮请求，模型自我纠正；模型坐标越界时自动钳制到屏幕范围内
+
+不依赖 UI Automation / 控件树枚举，任何界面（包括自绘、游戏外普通应用画面）都能操作，只要模型看得清。
 
 ## 快速开始
 
@@ -16,7 +21,14 @@
 pip install -r requirements.txt
 ```
 
-### 2. 配置
+### 2. 部署 UI-TARS-1.5-7B
+
+需要一个 OpenAI 兼容的视觉模型接口。常见方式：
+
+- 本地 vLLM：`vllm serve ByteDance-Seed/UI-TARS-1.5-7B`（默认 `http://127.0.0.1:8000/v1`）
+- 或任意托管了 `ui-tars-1.5-7b` 的 OpenAI 兼容平台
+
+### 3. 配置
 
 复制环境变量模板并填写：
 
@@ -24,21 +36,20 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
-编辑 `.env`，所有变量均为必填：
+| 变量 | 必填 | 说明 |
+|------|------|------|
+| `API_BASE` | ✅ | OpenAI 兼容接口地址 |
+| `MODEL` | ✅ | 模型名，如 `ui-tars-1.5-7b` |
+| `API_KEY` | ✅ | API 密钥（本地部署填 `EMPTY`） |
+| `API_TIMEOUT` | | 请求超时秒数，默认 `120` |
+| `API_WAIT_MAX` | | `wait()` 动作最大秒数，默认 `5` |
+| `MAX_STEPS` | | 最大执行步数，默认 `15` |
+| `IMG_SCALE` | | 截图发给模型前的缩放（0~1]，默认 `1.0`；坐标自动还原 |
+| `COORD_NORM` | | `pixel`=绝对像素（官方权重默认）；`norm1000`=0~999 归一化（部分量化/托管部署输出归一化坐标时切换） |
+| `IMG_QUALITY` | | 发送截图的 JPEG 压缩质量（1~100），默认 `90` |
+| `HISTORY_IMG_MODE` | | 历史截图发送方式：`full`=全部按当前质量（默认）；`recent2`=最近 2 张高清、更早的降质（再缩一半、质量≤40）；`text_only`=历史不带图只留文字。坐标始终以当前截图为基准，历史图降质不影响定位 |
 
-| 变量 | 说明 |
-|------|------|
-| `API_BASE` | API 地址 |
-| `MODEL` | 模型名 |
-| `API_KEY` | API 密钥 |
-| `API_TIMEOUT` | 请求超时（秒） |
-| `API_REASONING_1` | 控件选择步思考模式（`high`/`medium`/`low`/`enabled`/`disabled`） |
-| `API_REASONING_2` | 预留（L2 思考模式，当前未使用，必填可填 `disabled`） |
-| `API_REASONING_ANALYZE` | 分析步思考模式 |
-| `API_WAIT_MAX` | AI 控制等待的最大秒数 |
-| `MAX_STEPS` | 最大执行步数 |
-
-### 3. 使用
+### 4. 使用
 
 ```bash
 # 连续自动化操作
@@ -51,10 +62,31 @@ python main.py --analyze "这个界面有什么功能？"
 python main.py --screenshot
 ```
 
+支持便捷写法：`"打开记事本并输入 hello"` —— 模型执行 `type` 未给出内容时，自动使用 `并输入` 后面的文本。
+
+## 动作空间
+
+| 动作 | 执行 |
+|------|------|
+| `click(point='(x,y)')` | 移动并左键单击 |
+| `left_double(point='(x,y)')` | 双击 |
+| `right_single(point='(x,y)')` | 右键单击 |
+| `drag(start_point=..., end_point=...)` | 按住拖拽 |
+| `hotkey(key='ctrl c')` | 组合快捷键 |
+| `type(content='xxx')` | 剪贴板粘贴输入（支持中文） |
+| `scroll(point=..., direction='up/down', magnitude=n)` | 滚动 |
+| `wait()` | 等待界面加载（不超过 `API_WAIT_MAX`） |
+| `finished()` | 任务完成，结束 |
+| `call_user()` | 无法继续，请求人工介入 |
+
 ## 输出
 
-- `photos/run_时间戳/` — 每步控件编号截图（`stepN_controls.jpg`）与 AI 视图
-- `logs/log_时间戳.txt` — 详细运行日志
+- `photos/run_时间戳/stepN.jpg` — 每步发送给模型的截图
+- `logs/log_时间戳.txt` — 详细运行日志（配置快照、每步截图信息、模型原文、解析结果与坐标、token 用量、运行统计）
+
+## 紧急停止
+
+把鼠标快速甩到屏幕左上角即可触发 pyautogui 的 FAILSAFE 中止。
 
 ## 许可证
 

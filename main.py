@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-QSai 桌面自动化 - 命令行截图分析与点击工具
+QSai 桌面自动化 - 基于 UI-TARS 视觉大模型的桌面操作工具
+
+原理：截屏直接发给 UI-TARS，模型输出 Thought + Action（含屏幕像素坐标），
+本地解析坐标并执行点击 / 输入 / 滚动 / 快捷键等动作，循环直到 finished()。
+不再使用 UI Automation 枚举控件，定位完全由模型完成。
 """
 
 import os
-import sys
-import io
-import base64
-import json
 import re
+import io
+import sys
 import time
+import base64
 import platform
+import ctypes
 from datetime import datetime
 
 import pyautogui
@@ -19,40 +23,53 @@ import pyperclip
 from PIL import Image
 from openai import OpenAI
 from dotenv import load_dotenv
-import ui_inspect
 
+# ── Windows DPI 感知：让截图坐标与鼠标坐标处于同一物理像素坐标系 ──
+if platform.system() == 'Windows':
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)  # per-monitor DPI aware
+    except Exception:
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
+
+pyautogui.FAILSAFE = True  # 紧急停止：把鼠标甩到屏幕左上角
 
 load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.env'))
 
 API_BASE = os.getenv('API_BASE')
 MODEL = os.getenv('MODEL')
 API_KEY = os.getenv('API_KEY')
-API_TIMEOUT = os.getenv('API_TIMEOUT')
-API_REASONING_1 = os.getenv('API_REASONING_1')
-API_REASONING_2 = os.getenv('API_REASONING_2')
-API_REASONING_ANALYZE = os.getenv('API_REASONING_ANALYZE')
-API_WAIT_MAX = os.getenv('API_WAIT_MAX')
-MAX_STEPS = os.getenv('MAX_STEPS')
 
-required_vars = {
-    'API_BASE': API_BASE,
-    'MODEL': MODEL,
-    'API_KEY': API_KEY,
-    'API_TIMEOUT': API_TIMEOUT,
-    'API_REASONING_1': API_REASONING_1,
-    'API_REASONING_2': API_REASONING_2,
-    'API_REASONING_ANALYZE': API_REASONING_ANALYZE,
-    'API_WAIT_MAX': API_WAIT_MAX,
-    'MAX_STEPS': MAX_STEPS,
-}
-missing = [k for k, v in required_vars.items() if not v]
+missing = [k for k, v in {'API_BASE': API_BASE, 'MODEL': MODEL, 'API_KEY': API_KEY}.items() if not v]
 if missing:
     print(f"错误：请在 .env 文件中设置以下变量：{', '.join(missing)}")
     sys.exit(1)
 
-API_TIMEOUT = int(API_TIMEOUT)
-WAIT_MAX = int(API_WAIT_MAX)
-MAX_STEPS = int(MAX_STEPS)
+API_TIMEOUT = int(os.getenv('API_TIMEOUT', '120'))
+MAX_STEPS = int(os.getenv('MAX_STEPS', '15'))
+WAIT_MAX = int(os.getenv('API_WAIT_MAX', '5'))          # wait() 动作的最大秒数
+IMG_SCALE = float(os.getenv('IMG_SCALE', '1.0'))        # 发给模型的截图缩放（<1 省流量）
+IMG_QUALITY = int(os.getenv('IMG_QUALITY', '90'))       # JPEG 压缩质量（1~100，越高越清晰）
+COORD_NORM = os.getenv('COORD_NORM', 'pixel')           # pixel=绝对像素 | norm1000=0~999 归一化
+HISTORY_IMG_MODE = os.getenv('HISTORY_IMG_MODE', 'full')  # 历史截图：full=全质量 | recent2=最近2张高清其余降质 | text_only=历史不带图
+
+if not (0 < IMG_SCALE <= 1.0):
+    print("错误：IMG_SCALE 必须在 (0, 1] 范围内")
+    sys.exit(1)
+if not (1 <= IMG_QUALITY <= 100):
+    print("错误：IMG_QUALITY 必须在 1~100 范围内")
+    sys.exit(1)
+if COORD_NORM not in ('pixel', 'norm1000'):
+    print("错误：COORD_NORM 只能是 pixel 或 norm1000")
+    sys.exit(1)
+if HISTORY_IMG_MODE not in ('full', 'recent2', 'text_only'):
+    print("错误：HISTORY_IMG_MODE 只能是 full / recent2 / text_only")
+    sys.exit(1)
+
+HIST_AGE_SCALE = 0.5    # 老化历史截图：在 IMG_SCALE 基础上再缩的倍数
+HIST_AGE_QUALITY = 40   # 老化历史截图：JPEG 质量上限
 
 PHOTOS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'photos')
 LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'logs')
@@ -62,101 +79,270 @@ os.makedirs(LOG_DIR, exist_ok=True)
 RUN_DIR = None
 
 
-def take_screenshot(save_scale=0.70, save_file=True):
-    raw = pyautogui.screenshot()
-    if save_file:
-        save_dir = RUN_DIR or PHOTOS_DIR
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        filename = f"screenshot_{timestamp}.jpg"
-        filepath = os.path.join(save_dir, filename)
-        w, h = raw.size
-        thumb = raw.resize((int(w * save_scale), int(h * save_scale)), Image.LANCZOS)
-        thumb.save(filepath, quality=68)
-    else:
-        filepath = ''
-    return raw, filepath
+# ── UI-TARS 官方风格提示词 ──────────────────────────────
+
+SYSTEM_PROMPT = """You are a GUI agent. You are given a task and your action history, with screenshots. You need to perform the next action to complete the task.
+
+## Action Space
+
+click(point='<point>x1 y1</point>')
+left_double(point='<point>x1 y1</point>')
+right_single(point='<point>x1 y1</point>')
+drag(start_point='<point>x1 y1</point>', end_point='<point>x2 y2</point>')
+hotkey(key='<key1> <key2> ...')
+type(content='xxx')
+scroll(point='<point>x1 y1</point>', direction='down or up', magnitude='<value>')
+wait()
+finished()
+call_user()
+
+## Note
+- Use Chinese in `Thought` part.
+- Write a small plan and always generate the next step.
+
+## Output Format
+
+Thought: ...
+Action: ...
+"""
+
+USER_TEXT = (
+    "Please generate the next move according to the UI screenshot, "
+    "instruction and previous actions.\n\nInstruction: {inst}"
+)
+# 第 2 步起的用户文字：不重复任务指令（指令已永久保留在历史首条消息里），省 token
+CONTINUE_TEXT = "Continue. Output the next action."
 
 
-def encode_image(pil_img, scale=0.70, label="", save_view=None, fmt='PNG', qual=95):
-    save_dir = RUN_DIR or PHOTOS_DIR
-    w, h = pil_img.size
-    new_w, new_h = int(w * scale), int(h * scale)
-    pil_img = pil_img.resize((new_w, new_h), Image.LANCZOS)
-    if save_view:
-        view_path = os.path.join(save_dir, save_view)
-        pil_img.save(view_path, quality=qual)
+# ── 截图与编码 ─────────────────────────────────────────
+
+def take_screenshot():
+    """全屏截图，返回 PIL Image。"""
+    return pyautogui.screenshot()
+
+
+def to_model_image(pil_img, save_path=None, scale=None, quality=None):
+    """缩放并编码为 JPEG。scale/quality 缺省用 IMG_SCALE / IMG_QUALITY。
+    返回 (b64, 缩放后宽, 缩放后高)。"""
+    scale = IMG_SCALE if scale is None else scale
+    quality = IMG_QUALITY if quality is None else quality
+    img = pil_img
+    if scale < 1.0:
+        w, h = img.size
+        img = img.resize((max(1, int(w * scale)), max(1, int(h * scale))), Image.LANCZOS)
+    img = img.convert('RGB')
+    if save_path:
+        img.save(save_path, quality=quality)
     buf = io.BytesIO()
-    pil_img.save(buf, format=fmt, quality=qual)
+    img.save(buf, format='JPEG', quality=quality)
     b64 = base64.b64encode(buf.getvalue()).decode('utf-8')
-    return b64
+    return b64, img.size[0], img.size[1]
 
 
-API_TIMEOUT = int(os.getenv('API_TIMEOUT', '120'))
+def build_history_messages(history):
+    """把 history 记录重建为 messages（不含 system 与当前 user 消息）。
 
-def _reasoning(suffix):
-    m = {'1': API_REASONING_1, '2': API_REASONING_2, 'ANALYZE': API_REASONING_ANALYZE}
-    v = m.get(str(suffix), '')
-    return v if v else False
+    history 元素：{'role':'user','text':str,'shot':PIL.Image} 或 {'role':'assistant','text':str}
+    按 HISTORY_IMG_MODE 控制历史截图的发送质量：
+      full      → 全部按当前质量发送
+      recent2   → 最近 2 张按当前质量，更早的降质（再缩 HIST_AGE_SCALE 倍、质量上限 HIST_AGE_QUALITY）
+      text_only → 历史一律不带图，只保留文字
+    坐标换算永远以最后一张（当前步）截图为基准，历史图缩小不影响定位。
+    返回 (messages, 降质图张数)。
+    """
+    n_user = sum(1 for m in history if m['role'] == 'user')
+    msgs, n_aged, u = [], 0, 0
+    for m in history:
+        if m['role'] == 'user':
+            u += 1
+            if HISTORY_IMG_MODE == 'text_only':
+                msgs.append({"role": "user",
+                             "content": [{"type": "text", "text": m['text']}]})
+                continue
+            if HISTORY_IMG_MODE == 'full' or u > n_user - 2:  # 最近两张保持高清
+                b64h, _, _ = to_model_image(m['shot'])
+            else:
+                b64h, _, _ = to_model_image(m['shot'],
+                                            scale=IMG_SCALE * HIST_AGE_SCALE,
+                                            quality=min(IMG_QUALITY, HIST_AGE_QUALITY))
+                n_aged += 1
+            msgs.append({"role": "user", "content": [
+                {"type": "text", "text": m['text']},
+                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64h}"}},
+            ]})
+        else:
+            msgs.append({"role": "assistant", "content": m['text']})
+    return msgs, n_aged
 
-def call_vision_model(client, b64_img, prompt, label="", reasoning="", history=None):
-    print(f"[API] {label} 请求模型 {MODEL} (超时 {API_TIMEOUT}s) ...")
+
+def call_model(client, messages, label=""):
+    """调用模型。返回 (回复文本, token用量dict或None, 耗时秒)。"""
+    print(f"[API] {label} 请求 {MODEL} (超时 {API_TIMEOUT}s) ...")
     t0 = time.time()
-    user_msg = {
-        "role": "user",
-        "content": [
-            {"type": "text", "text": prompt},
-            {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64_img}"}}
-        ]
-    }
-    messages = (history or []) + [user_msg]
-    kwargs = {
-        "model": MODEL,
-        "messages": messages,
-        "timeout": API_TIMEOUT,
-    }
-    if reasoning == 'disabled':
-        kwargs["extra_body"] = {"thinking": {"type": "disabled"}}
-    elif reasoning:
-        kwargs["extra_body"] = {"thinking": {"type": "enabled"}}
-    else:
-        kwargs["temperature"] = 0.1
-    resp = client.chat.completions.create(**kwargs)
+    resp = client.chat.completions.create(
+        model=MODEL,
+        messages=messages,
+        temperature=0.0,
+        max_tokens=1024,
+        timeout=API_TIMEOUT,
+    )
     cost = time.time() - t0
-    msg = resp.choices[0].message
-    text = msg.content.strip()
-    reasoning_text = None
-    if reasoning and reasoning != 'disabled':
-        reasoning_text = getattr(msg, 'reasoning_content', None) or getattr(msg, 'reasoning', None)
     print(f"[API] {label} 响应耗时 {cost:.1f}s")
-    asst_msg = {"role": "assistant", "content": text}
-    if reasoning_text:
-        asst_msg["reasoning_content"] = reasoning_text
-    return text, reasoning_text, messages + [asst_msg]
+    usage = getattr(resp, 'usage', None)
+    usage_d = None
+    if usage is not None:
+        usage_d = {
+            'prompt': getattr(usage, 'prompt_tokens', None),
+            'completion': getattr(usage, 'completion_tokens', None),
+            'total': getattr(usage, 'total_tokens', None),
+        }
+        # 缓存命中 token（OpenRouter/官方端点在 prompt_tokens_details 里报；
+        # 有值说明该渠道透传了上游前缀缓存，日志可直接观察）
+        details = getattr(usage, 'prompt_tokens_details', None)
+        if details is not None:
+            cached = getattr(details, 'cached_tokens', None)
+            if cached:
+                usage_d['cached'] = cached
+    return (resp.choices[0].message.content or '').strip(), usage_d, cost
 
 
-def _json_extract(text):
-    """从模型回复中提取第一个 JSON 对象（兼容 markdown 代码块、闲杂文字）。"""
-    text = text.strip()
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError:
-        pass
-    m = re.search(r'```(?:json)?\s*(\{.*?\})\s*```', text, re.DOTALL)
+# ── 模型输出解析 ────────────────────────────────────────
+
+def strip_think(text):
+    """剥掉 <think>...</think> 推理段（未闭合的截断思维链也一并去掉）。
+
+    端点可能输出思维链：解析和写历史时都要去掉，只留 Thought+Action；
+    日志里的 [模型原文] 仍记录全量原文。
+    """
+    return re.sub(r'<think>.*?(?:</think>|\Z)', '', text, flags=re.DOTALL).strip()
+
+
+def parse_model_output(text):
+    """解析 'Thought: ... / Action: name(k=v, ...)' 输出。
+
+    返回 (thought, action_name, args_dict)。
+    """
+    text = strip_think(text)  # 先剥思维链再解析
+
+    thought = ''
+    m = re.search(r'Thought\s*[:：]\s*(.*?)(?=\n\s*Action|\Z)', text,
+                  re.DOTALL | re.IGNORECASE)
     if m:
-        try:
-            return json.loads(m.group(1))
-        except json.JSONDecodeError:
-            pass
-    m = re.search(r'(\{.*?"choice".*?\})', text, re.DOTALL)
+        thought = m.group(1).strip()
+
+    action_name, args = None, {}
+    m = re.search(r'Action\s*[:：]\s*([A-Za-z_]+)\s*\(', text, re.IGNORECASE)
     if m:
-        try:
-            return json.loads(m.group(1))
-        except json.JSONDecodeError:
-            pass
+        action_name = m.group(1).lower()
+        start = m.end()  # '(' 之后
+        depth, quote, end = 1, None, None
+        for i in range(start, len(text)):
+            ch = text[i]
+            if quote:
+                if ch == quote:
+                    quote = None
+            elif ch in ('"', "'"):
+                quote = ch
+            elif ch == '(':
+                depth += 1
+            elif ch == ')':
+                depth -= 1
+                if depth == 0:
+                    end = i
+                    break
+        args = parse_args(text[start:end] if end is not None else text[start:])
+    return thought, action_name, args
+
+
+def parse_args(s):
+    """解析动作参数串：key='v', key2="v2"（引号内逗号不切分）。"""
+    parts, buf, quote = [], '', None
+    for ch in s:
+        if quote:
+            buf += ch
+            if ch == quote:
+                quote = None
+        elif ch in ('"', "'"):
+            quote = ch
+            buf += ch
+        elif ch == ',':
+            parts.append(buf)
+            buf = ''
+        else:
+            buf += ch
+    if buf.strip():
+        parts.append(buf)
+
+    args = {}
+    for p in parts:
+        m = re.match(r'\s*(\w+)\s*=\s*(.*)\s*$', p, re.DOTALL)
+        if not m:
+            if p.strip():
+                args.setdefault('_pos', []).append(p.strip())  # 裸参数：click(955,558)
+            continue
+        k, v = m.group(1).lower(), m.group(2).strip()
+        if len(v) >= 2 and v[0] == v[-1] and v[0] in ('"', "'"):
+            v = v[1:-1]
+        args[k] = v
+    return args
+
+
+# 坐标参数名的兼容别名（官方 point / Qwen 风格 start_box 等）
+POINT_KEYS = ('point', 'start_box', 'start_point', 'position', 'coordinate')
+
+
+def extract_point(args, keys=POINT_KEYS, use_pos=True):
+    """按多种参数名提取坐标：point / start_box(Qwen风格) / x=,y= / 裸坐标(取前两个数)。"""
+    for k in keys:
+        if k in args:
+            pt = parse_point(args[k])
+            if pt:
+                return pt
+    if args.get('x') is not None and args.get('y') is not None:
+        pt = parse_point(f"{args['x']},{args['y']}")
+        if pt:
+            return pt
+    if use_pos:
+        pos = args.get('_pos') or []
+        if pos:
+            nums = re.findall(r'-?\d+(?:\.\d+)?', ' '.join(pos))
+            if len(nums) >= 2:
+                return float(nums[0]), float(nums[1])
     return None
 
 
+def parse_point(v):
+    """从坐标参数提取 (x, y)。
+
+    兼容 '(x,y)' / '<point>x y</point>' / 'x, y'；
+    若给出 4 个数字（Qwen 风格框 x1,y1,x2,y2）则取框中心。
+    """
+    if not v:
+        return None
+    nums = re.findall(r'-?\d+(?:\.\d+)?', str(v))
+    if len(nums) >= 4:
+        x = (float(nums[0]) + float(nums[2])) / 2
+        y = (float(nums[1]) + float(nums[3])) / 2
+        return x, y
+    if len(nums) >= 2:
+        return float(nums[0]), float(nums[1])
+    return None
+
+
+def to_screen(pt, W, H):
+    """模型输出坐标 → 屏幕坐标。
+
+    pixel    ：坐标基于发送给模型的图片（可能被 IMG_SCALE 缩放过），等比还原；
+    norm1000 ：坐标为 0~999 归一化值，按屏幕尺寸换算。
+    """
+    x, y = pt
+    if COORD_NORM == 'norm1000':
+        return x * W / 1000.0, y * H / 1000.0
+    return x / IMG_SCALE, y / IMG_SCALE
+
+
 def parse_instruction(cmd):
+    """支持 '打开XX并输入YYY' 的便捷写法：YYY 作为 type 的兜底内容。"""
     for sep in ['并输入', '并键入']:
         if sep in cmd:
             parts = cmd.split(sep, 1)
@@ -164,250 +350,303 @@ def parse_instruction(cmd):
     return cmd.strip(), None
 
 
-CLICK_PROMPT = lambda inst, step, legend, last_desc=None, tried=None: (
-    f"你是桌面自动化助手，帮用户完成操作。\n"
-    f"目标：\"{inst}\"（第 {step} 步）\n\n"
-    + (f"刚做了：{last_desc}\n" if last_desc else "")
-    + f"图片是当前屏幕截图，上面用红框+绿底编号标注了所有可交互控件。\n"
-    f"编号 1~{len(legend)} 与下方说明一一对应：\n"
-    + "\n".join(f"  [{i}] {c['type']} {c['name']}" for i, c in enumerate(legend, 1))
-    + "\n\n"
-    + (f"已排除的编号（不要重复选）：{', '.join(tried)}\n\n" if tried else "")
-    + f"选择完成下一步所需的控件编号，返回 JSON：\n"
-    f"  选控件：{{\"choice\": 12, \"action\": \"left\"}}\n"
-    f"  任务完成：{{\"done\": true, \"summary\": \"已发送消息\"}}\n"
-    f"  需要等待：{{\"action\": \"wait\", \"wait_sec\": {WAIT_MAX}}}\n"
-    f"action 可选：\n"
-    f"  left   = 左键点击\n"
-    f"  right  = 右键点击\n"
-    f"  paste  = 点击后粘贴（需 text，可选 button 指定 left/right）\n"
-    f"  scroll = 滚动（需 lines，正=上/负=下）\n"
-    f"  back   = 后退/重选其它编号\n"
-)
+# ── 动作执行 ───────────────────────────────────────────
+
+def _mask_url(url):
+    """日志用：隐藏 URL 查询串（防个别服务商把 token 拼在 URL 里被记入日志）。"""
+    if not url:
+        return url
+    return re.sub(r'\?.*$', '?***', url)
+
+def _loc(pt, W, H):
+    """模型坐标 → 屏幕坐标，并钳制到屏幕范围内（防坐标幻觉越界）。"""
+    x, y = to_screen(pt, W, H)
+    x = max(0, min(int(x), W - 1))
+    y = max(0, min(int(y), H - 1))
+    return x, y
 
 
-def parse_click_response(text):
-    """从模型回复提取点击决策 JSON（兼容代码块/闲杂文字）。"""
-    return _json_extract(text)
+def _paste(content):
+    time.sleep(0.2)
+    pyperclip.copy(content)
+    time.sleep(0.2)
+    mod = 'command' if platform.system() == 'Darwin' else 'ctrl'
+    pyautogui.hotkey(mod, 'v')
+
+
+def execute_action(act, args, W, H, paste_text=None):
+    """在屏幕上执行模型选择的动作。
+
+    返回 (是否成功, 简短描述)。失败时调用方会把描述反馈给模型。
+    """
+    pt = extract_point(args)
+
+    if act in ('click', 'left_single', 'left_click', 'tap'):
+        if not pt:
+            return False, "click 缺少坐标参数"
+        x, y = _loc(pt, W, H)
+        pyautogui.moveTo(x, y, duration=0.25)
+        pyautogui.click()
+        return True, f"点击 ({x},{y})"
+
+    if act in ('left_double', 'double_click', 'double'):
+        if not pt:
+            return False, "left_double 缺少坐标参数"
+        x, y = _loc(pt, W, H)
+        pyautogui.moveTo(x, y, duration=0.25)
+        pyautogui.doubleClick()
+        return True, f"双击 ({x},{y})"
+
+    if act in ('right_single', 'right_click', 'right'):
+        if not pt:
+            return False, "right_single 缺少坐标参数"
+        x, y = _loc(pt, W, H)
+        pyautogui.moveTo(x, y, duration=0.25)
+        pyautogui.click(button='right')
+        return True, f"右键 ({x},{y})"
+
+    if act == 'drag':
+        sp = extract_point(args, ('start_point', 'start_box'), use_pos=False)
+        ep = extract_point(args, ('end_point', 'end_box'), use_pos=False)
+        if not (sp and ep):
+            nums = re.findall(r'-?\d+(?:\.\d+)?', ' '.join(args.get('_pos') or []))
+            if len(nums) >= 4:
+                sp = (float(nums[0]), float(nums[1]))
+                ep = (float(nums[2]), float(nums[3]))
+        if not (sp and ep):
+            return False, "drag 缺少起止坐标参数"
+        x1, y1 = _loc(sp, W, H)
+        x2, y2 = _loc(ep, W, H)
+        pyautogui.moveTo(x1, y1, duration=0.2)
+        pyautogui.mouseDown()
+        pyautogui.moveTo(x2, y2, duration=0.5)
+        pyautogui.mouseUp()
+        return True, f"拖拽 ({x1},{y1}) -> ({x2},{y2})"
+
+    if act in ('hotkey', 'hot_key', 'key'):
+        keys = [k for k in re.split(r'[\s+]+', (args.get('key') or '').strip()) if k]
+        if not keys:
+            return False, "hotkey 缺少按键参数"
+        if platform.system() == 'Darwin':
+            keys = ['command' if k in ('cmd', 'command') else k for k in keys]
+        else:
+            keys = ['winleft' if k == 'cmd' else k for k in keys]
+        pyautogui.hotkey(*keys)
+        return True, f"快捷键 {'+'.join(keys)}"
+
+    if act in ('type', 'write', 'input', 'paste'):
+        content = args.get('content') or paste_text or ''
+        if not content:
+            return False, "type 缺少内容参数"
+        _paste(content)
+        return True, f"输入 \"{content}\""
+
+    if act == 'scroll':
+        direction = (args.get('direction') or 'down').lower()
+        try:
+            mag = int(float(args.get('magnitude') or 5))
+        except (TypeError, ValueError):
+            mag = 5
+        mag = max(1, min(mag, 20))
+        if pt:
+            x, y = _loc(pt, W, H)
+            pyautogui.moveTo(x, y, duration=0.2)
+        pyautogui.scroll(mag if direction.startswith('up') else -mag)
+        return True, f"滚动 {direction} {mag}"
+
+    return False, f"未知动作 {act}（不在动作空间内）"
 
 
 # ── 模式 ──────────────────────────────────────────────
 
 def mode_screenshot():
-    pil_img, path = take_screenshot()
-    print(path)
-    return pil_img, path
+    raw = take_screenshot()
+    save_dir = RUN_DIR or PHOTOS_DIR
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    filepath = os.path.join(save_dir, f"screenshot_{timestamp}.jpg")
+    w, h = raw.size
+    thumb = raw.resize((int(w * 0.70), int(h * 0.70)), Image.LANCZOS)
+    thumb.convert('RGB').save(filepath, quality=68)
+    print(filepath)
+    return filepath
 
 
 DEFAULT_ANALYZE_PROMPT = (
     "请详细分析这张屏幕截图。\n\n"
     "1. 描述整体界面布局（顶部栏、侧边栏、主内容区、底部等）。\n"
-    "2. 逐一列出所有可见的可交互组件，包括但不限于：\n"
-    "   - 按钮\n"
-    "   - 输入框 / 搜索栏\n"
-    "   - 图标\n"
-    "   - 菜单项\n"
-    "   - 链接 / 标签页\n"
-    "   - 下拉框 / 选择器\n"
-    "   - 复选框 / 单选按钮\n"
-    "   - 开关 / 切换\n"
-    "3. 对每个组件说明其在屏幕上的大致位置（如「左上角」、「中央偏右」、「底部导航栏左侧」、「标题下方居中」等）。\n\n"
+    "2. 逐一列出所有可见的可交互组件（按钮、输入框、图标、菜单项等），"
+    "并说明大致位置。\n\n"
     "格式不限，简洁清晰即可。"
 )
 
+
 def mode_analyze(client, custom_question=None):
-    pil_img, path = take_screenshot()
-    b64 = encode_image(pil_img, label="分析图", save_view="ai_view_analyze.jpg")
+    raw = take_screenshot()
+    save_dir = RUN_DIR or PHOTOS_DIR
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    view_path = os.path.join(save_dir, f"ai_view_analyze_{timestamp}.jpg")
+    b64, _, _ = to_model_image(raw, save_path=view_path)
     prompt = custom_question if custom_question else DEFAULT_ANALYZE_PROMPT
-    description, _, _ = call_vision_model(client, b64, prompt, label="分析", reasoning=_reasoning('ANALYZE'))
-    print(f"截图路径：{path}")
+    messages = [{"role": "user", "content": [
+        {"type": "text", "text": prompt},
+        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
+    ]}]
+    description, _, _ = call_model(client, messages, label="分析")
+    print(f"截图路径：{view_path}")
     print(f"模型描述：{description}")
-
-
-def do_action(action, ox, oy, paste_text, paste_from_ai, scroll_lines, click_button):
-    """在 (ox, oy) 执行动作。返回简短描述。"""
-    pyautogui.moveTo(int(ox), int(oy), duration=0.3)
-    desc = f"{action} ({int(ox)},{int(oy)})"
-    if action == 'scroll':
-        pyautogui.scroll(scroll_lines)
-    elif action == 'right':
-        pyautogui.click(button='right')
-    elif action == 'paste':
-        paste_content = paste_from_ai or paste_text
-        btn = click_button if click_button in ('left', 'right') else 'left'
-        if paste_content:
-            pyautogui.click(button=btn)
-            time.sleep(1.0)
-            pyperclip.copy(paste_content)
-            time.sleep(0.2)
-            mod = 'command' if platform.system() == 'Darwin' else 'ctrl'
-            pyautogui.hotkey(mod, 'v')
-        else:
-            pyautogui.click(button=btn)
-    else:
-        pyautogui.click()
-        if paste_text:
-            time.sleep(0.2)
-            pyperclip.copy(paste_text)
-            time.sleep(0.2)
-            mod = 'command' if platform.system() == 'Darwin' else 'ctrl'
-            pyautogui.hotkey(mod, 'v')
-    if paste_from_ai:
-        desc += f" 粘贴\"{paste_from_ai}\""
-    elif paste_text:
-        desc += f" 粘贴\"{paste_text}\""
-    return desc
 
 
 def mode_click(client, instruction):
     _, paste_text = parse_instruction(instruction)
-    print(f"[\u76ee\u6807] {instruction}")
-    messages = None
-    last_click = None
-    last_desc = None
+    print(f"[目标] {instruction}")
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     log_path = os.path.join(LOG_DIR, f"log_{timestamp}.txt")
     log_fh = open(log_path, 'w', encoding='utf-8')
+
     def log_write(text):
-        log_fh.write(text + '\n')
+        log_fh.write(str(text) + '\n')
         log_fh.flush()
-    log_write(f"目标: {instruction}")
+
+    sw, sh = pyautogui.size()
+    log_write("=" * 56)
     log_write(f"时间: {timestamp}")
+    log_write(f"目标: {instruction}")
+    log_write(f"模型: {MODEL}    端点: {_mask_url(API_BASE)}")
+    log_write(f"配置: COORD_NORM={COORD_NORM}  IMG_SCALE={IMG_SCALE}  IMG_QUALITY={IMG_QUALITY}  "
+              f"HISTORY_IMG_MODE={HISTORY_IMG_MODE}  MAX_STEPS={MAX_STEPS}  "
+              f"API_WAIT_MAX={WAIT_MAX}  API_TIMEOUT={API_TIMEOUT}")
+    log_write(f"屏幕: {sw}x{sh}")
+    log_write("=" * 56)
 
     global RUN_DIR
     RUN_DIR = os.path.join(PHOTOS_DIR, f"run_{timestamp}")
     os.makedirs(RUN_DIR, exist_ok=True)
 
-    for step in range(1, MAX_STEPS + 1):
-        step_lines = []
-        print(f"\n--- 第 {step} 步 ---")
-        step_lines.append(f"=== 第 {step} 步 ===")
+    # 轮次记录，永不裁剪：user 项 {'role','text'(不含反馈),'shot'(原始PIL截图)}；assistant 项 {'role','text'(去 think 后的 Thought+Action)}
+    history = []
+    feedback = None  # 失败反馈只随当前请求发送、不写入历史，成功后清空
+    stats = {'steps': 0, 'api_calls': 0, 'api_time': 0.0, 'tokens': 0}
+    run_t0 = time.time()
+    try:
+        for step in range(1, MAX_STEPS + 1):
+            step_t0 = time.time()
+            print(f"\n--- 第 {step} 步 ---")
+            log_write(f"--- [{datetime.now().strftime('%H:%M:%S')}] 第 {step} 步 ---")
 
-        pil_full, _ = take_screenshot(save_file=False)
-        W, H = pil_full.size
-
-        # 枚举桌面控件并编号
-        controls = ui_inspect.collect_controls()
-        for c in controls:
-            c["name"] = ui_inspect.sanitize(c["name"])
-            c["class"] = ui_inspect.sanitize(c["class"])
-            c["type"] = ui_inspect.sanitize(c["type"])
-        controls = ui_inspect.filter_large(controls)
-        controls = ui_inspect.filter_oversized(controls, 450)
-        controls = ui_inspect.filter_occluded(controls)
-        controls = ui_inspect.dedupe_nearby(controls, 20)
-        print(f"[控件] 识别到 {len(controls)} 个可交互控件")
-
-        if not controls:
-            print("[控件] 未识别到可交互控件，跳过本步")
-            step_lines.append("未识别到控件")
-            for line in step_lines:
-                log_write(line)
-            time.sleep(3)
-            continue
-
-        tried = set()
-        done_step = False
-        wait_continue = False
-
-        for locate_round in range(4):
-            # 生成带编号的截图
-            ctrl_img = ui_inspect.draw_image(controls, base_img=pil_full)
-            b64 = encode_image(ctrl_img, label=f"控件#{step}", scale=0.70,
-                               save_view=f"step{step}_controls.jpg", fmt='JPEG', qual=80)
-
-            prompt = CLICK_PROMPT(instruction, step, controls, last_desc, sorted(tried))
-            resp, reasoning_text, messages = call_vision_model(
-                client, b64, prompt, label=f"选择#{step}",
-                reasoning=_reasoning(1), history=messages)
-            step_lines.append(f"AI回复: {resp}")
-            if reasoning_text:
-                step_lines.append(f"AI思考: {reasoning_text}")
-
-            data = parse_click_response(resp)
-
-            if data and data.get("done"):
-                summary = data.get("summary", "")
-                print(f"[完成] {summary}")
-                step_lines.append(f"完成: {summary}")
-                for line in step_lines:
-                    log_write(line)
-                done_step = True
+            try:
+                shot = take_screenshot()
+            except pyautogui.FailSafeException:
+                print("\n[中止] 触发紧急停止（鼠标在屏幕左上角）")
+                log_write("触发 FAILSAFE 紧急停止")
                 break
 
-            if data and data.get("action") == "wait":
-                wait_sec = min(WAIT_MAX, max(1, int(data.get("wait_sec", 3))))
-                print(f"[等待] {wait_sec}秒")
-                step_lines.append(f"等待{wait_sec}秒")
-                for line in step_lines:
-                    log_write(line)
-                time.sleep(wait_sec)
-                wait_continue = True
+            b64, mw, mh = to_model_image(shot,
+                                         save_path=os.path.join(RUN_DIR, f"step{step}.jpg"))
+            W, H = shot.size
+            img_kb = len(b64) * 3 / 4 / 1024  # base64 还原回字节数
+            log_write(f"[截图] 屏幕 {W}x{H} → 发送 {mw}x{mh} JPEG q{IMG_QUALITY} "
+                      f"({img_kb:.0f}KB) → step{step}.jpg")
+
+            # 文字：首步带任务指令，之后用短句（指令已在历史首条）；反馈只进当前请求、不进历史
+            base_text = USER_TEXT.format(inst=instruction) if step == 1 else CONTINUE_TEXT
+            step_text = base_text
+            if feedback:
+                step_text += "\n\n" + feedback
+                print("[反馈注入] 已把上一步失败告知模型")
+                log_write(f"反馈注入: {feedback}")
+            user_msg = {"role": "user", "content": [
+                {"type": "text", "text": step_text},
+                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
+            ]}
+            hist_msgs, n_aged = build_history_messages(history)
+            messages = [{"role": "system", "content": SYSTEM_PROMPT}] + hist_msgs + [user_msg]
+            log_write(f"[请求] 消息 {len(messages)} 条（system 1 + 历史 {len(hist_msgs)} + user 1"
+                      + (f"，历史降质图 {n_aged} 张" if n_aged else "") + "）")
+
+            try:
+                text, usage, api_cost = call_model(client, messages, label=f"步骤{step}")
+            except pyautogui.FailSafeException:
+                raise
+            except Exception as e:
+                print(f"[错误] 模型请求失败：{e}")
+                log_write(f"[API失败] {type(e).__name__}: {e}")
+                time.sleep(2)
+                continue
+
+            stats['api_calls'] += 1
+            stats['api_time'] += api_cost
+            if usage and usage.get('total'):
+                stats['tokens'] += usage['total']
+            log_write(f"[API] 耗时 {api_cost:.1f}s  tokens: {usage if usage else '端点未返回用量'}")
+            log_write(f"[模型原文]\n<<<\n{text}\n>>>")
+            thought, act, args = parse_model_output(text)
+            log_write(f"[解析] 动作={act}  参数={args}")
+            if thought:
+                print(f"[思考] {thought}")
+
+            # 持续上下文：完整保留所有轮次，永不裁剪
+            # （user 存不含反馈的文字+原始截图；assistant 存去 think 后的 Thought+Action——
+            #   思维链对后续决策无用，每步重发纯属浪费；日志 [模型原文] 仍记全量）
+            history.append({'role': 'user', 'text': base_text, 'shot': shot})
+            history.append({'role': 'assistant', 'text': strip_think(text)})
+            feedback = None  # 本轮反馈已随消息注入，用后即清
+
+            if act in ('finished', 'finish', 'done'):
+                print(f"[完成] {thought or '任务完成'}")
+                log_write(f"[完成] {thought or '任务完成'}")
                 break
 
-            choice = data.get("choice") if data else None
-            if isinstance(choice, str):
-                try:
-                    choice = int(choice)
-                except ValueError:
-                    choice = None
-            if not isinstance(choice, int) or not (1 <= choice <= len(controls)):
-                if locate_round < 3:
-                    print("AI 解析失败，重试...")
-                    tried.add(str(choice))
-                    continue
-                else:
-                    print("错误：AI 解析失败")
-                    step_lines.append("AI 解析失败")
-                    for line in step_lines:
-                        log_write(line)
-                    done_step = True
-                    break
+            if act == 'call_user':
+                print(f"[需人工] {thought or '模型请求用户介入'}")
+                log_write(f"[需人工] {thought or '模型请求用户介入'}")
+                break
 
-            c = controls[choice - 1]
-            left, top, right, bottom = c["rect"]
-            ox, oy = (left + right) // 2, (top + bottom) // 2
-            action = (data.get("action") or "left").strip().lower()
-            paste_from_ai = data.get("text", "") or ""
-            scroll_lines = data.get("lines", 0)
-            if isinstance(scroll_lines, (int, float)):
-                scroll_lines = int(scroll_lines)
+            if act is None or act == 'wait':
+                sec = WAIT_MAX
+                if act == 'wait':
+                    try:
+                        sec = min(WAIT_MAX, max(1, int(float(args.get('wait_sec') or WAIT_MAX))))
+                    except (TypeError, ValueError):
+                        sec = WAIT_MAX
+                print(f"[等待] {sec}秒" + ("（模型未输出有效动作）" if act is None else ""))
+                log_write(f"等待{sec}秒" + ("（解析失败）" if act is None else ""))
+                if act is None:
+                    feedback = ("[系统反馈] 你上一步的回复未能解析出有效动作。"
+                                "请严格按以下格式输出，动作必须来自动作空间：\n"
+                                "Thought: ...\nAction: 动作名(参数=值)")
+                    log_write("已注入格式纠正反馈")
+                time.sleep(sec)
+                continue
+
+            try:
+                ok, desc = execute_action(act, args, W, H, paste_text)
+            except pyautogui.FailSafeException:
+                print("\n[中止] 触发紧急停止（鼠标在屏幕左上角）")
+                log_write("触发 FAILSAFE 紧急停止")
+                break
+            except Exception as e:
+                ok, desc = False, f"执行出错: {e}"
+
+            stats['steps'] += 1
+            print(f"[动作] {desc}" if ok else f"[失败] {desc}")
+            log_write(f"[执行] {'成功' if ok else '失败'} - {desc}")
+            if ok:
+                feedback = None
             else:
-                scroll_lines = 0
-            button = (data.get("button") or "left").strip().lower()
-
-            step_lines.append(
-                f"选择 #{choice} {c['type']} {c['name']} -> {action}"
-                + (f" text={paste_from_ai}" if paste_from_ai else "")
-                + (f" lines={scroll_lines}" if scroll_lines else ""))
-
-            if action == 'back':
-                tried.add(str(choice))
-                step_lines.append(f"后退: #{choice}")
-                continue
-
-            desc = do_action(action, ox, oy, paste_text, paste_from_ai, scroll_lines, button)
-            last_click = (ox, oy)
-            last_desc = desc
-            step_lines.append(f"坐标: ({int(ox)},{int(oy)}) {desc}")
-            break
-
-        if done_step:
-            if wait_continue:
-                continue
-            break
-
-        step_lines.append("等待3秒")
-        for line in step_lines:
-            log_write(line)
-        time.sleep(3)
-    else:
-        print(f"已达到最大步数 {MAX_STEPS}，停止")
-        log_write(f"达到最大步数 {MAX_STEPS}")
-
-    log_fh.close()
-    print(f"\n[日志] {log_path}")
-    print(f"[图片] {RUN_DIR}")
+                feedback = (f"[系统反馈] 上一步动作 {act} 未能执行：{desc}。"
+                            "请勿重复相同动作，重新观察截图并输出正确动作。")
+            time.sleep(1.0)  # 给界面反应时间，模型可用 wait() 要求更长等待
+        else:
+            print(f"已达到最大步数 {MAX_STEPS}，停止")
+            log_write(f"达到最大步数 {MAX_STEPS}")
+    finally:
+        log_write("=" * 56)
+        log_write(f"运行统计: 动作 {stats['steps']} 次 | API 调用 {stats['api_calls']} 次 | "
+                  f"tokens {stats['tokens']} | API 累计 {stats['api_time']:.1f}s | "
+                  f"总耗时 {time.time() - run_t0:.1f}s")
+        log_fh.close()
+        print(f"\n[日志] {log_path}")
+        print(f"[图片] {RUN_DIR}")
 
 
 # ── 入口 ──────────────────────────────────────────────
@@ -433,4 +672,7 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("\n已手动中止 (Ctrl+C)")

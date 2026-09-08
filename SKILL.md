@@ -1,6 +1,6 @@
 # SKILL.md
 
-基于视觉大模型的桌面自动化工具，用自然语言指令完成多步骤桌面操作。
+基于 UI-TARS-1.5-7B 视觉大模型的桌面自动化工具，模型直接看截图定位坐标，用自然语言指令完成多步骤桌面操作。
 
 ## 用法
 
@@ -18,25 +18,21 @@ python main.py --screenshot         # 仅截图
 
 ## 工作流程
 
-1. 全屏截图，并用 UI Automation 枚举可见控件，叠加红色框与绿色编号（Set-of-Marks）
-2. AI 根据编号选择目标控件并决定动作（点击 / 粘贴 / 滚动等）
-3. 执行动作，循环直到任务完成
+1. 截取全屏发给 UI-TARS
+2. 模型输出 `Thought: ...` + `Action: click(point='(x,y)')`，坐标由模型直接给出（绝对像素）
+3. 本地解析并执行动作，每步携带完整动作历史（持续上下文，永不裁剪；任务指令只随第 1 步发送，历史截图可按 `HISTORY_IMG_MODE` 降质省 token，历史回复已去思维链），循环直到 `finished()`
 
 ## 配置
 
 复制 `.env.example` 为 `.env` 并填入：
 
-- `API_BASE` / `MODEL` / `API_KEY` — 模型接入
-- `API_REASONING_1` — 控件选择步思考开关（`disabled` 关，`high`/`medium`/`low`/`enabled` 开）
-- `API_REASONING_2` — 预留（当前未使用，必填可填 `disabled`）
-- `API_REASONING_ANALYZE` — 分析步思考开关
-- `API_WAIT_MAX` — AI 可控最大等待秒数
+- `API_BASE` / `MODEL` / `API_KEY` — OpenAI 兼容接口（需部署 UI-TARS-1.5-7B，本地 vLLM 密钥填 `EMPTY`）
+- `API_WAIT_MAX` — `wait()` 动作最大秒数
 - `MAX_STEPS` — 最大执行步数
-
-## 输出
-
-- `photos/run_时间戳/` — 每步截图与 AI 视图
-- `logs/log_时间戳.txt` — 详细运行日志
+- `IMG_SCALE` — 截图缩放（1.0 原始分辨率，坐标自动还原）
+- `COORD_NORM` — `pixel`（官方权重）或 `norm1000`（归一化坐标的部署）
+- `IMG_QUALITY` — 发送截图的 JPEG 压缩质量（1~100，默认 90）
+- `HISTORY_IMG_MODE` — 历史截图发送方式：`full`（默认，全部高清）/ `recent2`（最近 2 张高清、更早降质）/ `text_only`（历史不带图最省 token）
 
 ## 示例
 
@@ -44,8 +40,8 @@ python main.py --screenshot         # 仅截图
 # 发消息
 python main.py "打开微信，给文件传输助手发送你好"
 
-# 带内容粘贴
-python main.py "在浏览器里打开百度并输入 Python 教程 并搜索"
+# 带内容输入
+python main.py "在浏览器里打开百度并输入 Python 教程"
 
 # 多步骤任务
 python main.py "打开记事本，输入 hello world，保存到桌面"
@@ -56,3 +52,7 @@ python main.py --analyze "这个窗口有哪些可以点击的按钮？"
 # 仅截图
 python main.py --screenshot
 ```
+
+## 紧急停止
+
+把鼠标快速甩到屏幕左上角即可中止。
