@@ -241,6 +241,40 @@ def strip_think(text):
     return re.sub(r'<think>.*?(?:</think>|\Z)', '', text, flags=re.DOTALL).strip()
 
 
+# 解析兜底时只认这些动作名（execute_action 支持的全部别名），防止把普通文字误判成动作
+KNOWN_ACTIONS = frozenset((
+    'click', 'left_single', 'left_click', 'tap',
+    'left_double', 'double_click', 'double',
+    'right_single', 'right_click', 'right',
+    'drag', 'hotkey', 'hot_key', 'key',
+    'type', 'write', 'input', 'paste',
+    'scroll', 'wait',
+    'finished', 'finish', 'done', 'call_user',
+))
+
+
+def _fallback_action_match(text):
+    """解析兜底：Action: 行不是合法调用时，从全文找真正的动作调用。
+
+    部分模型（如 gui-plus）会把 Action: 行写成自然语言描述，
+    真正的函数调用另起一行：
+        Action: 按下Enter键。
+        hotkey(key='enter')
+    先取"整行就是一个调用"的最后一处；没有再取全文中已知动作名
+    调用的最后一处（动作通常写在结尾）。只认 KNOWN_ACTIONS，避免误报。
+    """
+    standalone = [m for m in re.finditer(
+        r'(?m)^[ \t]*([A-Za-z_]+)[ \t]*\((?=[^()\n]*\)[ \t]*$)', text)
+        if m.group(1).lower() in KNOWN_ACTIONS]
+    if standalone:
+        return standalone[-1]
+    anywhere = [m for m in re.finditer(r'\b([A-Za-z_]+)\s*\(', text)
+                if m.group(1).lower() in KNOWN_ACTIONS]
+    if anywhere:
+        return anywhere[-1]
+    return None
+
+
 def parse_model_output(text):
     """解析 'Thought: ... / Action: name(k=v, ...)' 输出。
 
@@ -256,6 +290,8 @@ def parse_model_output(text):
 
     action_name, args = None, {}
     m = re.search(r'Action\s*[:：]\s*([A-Za-z_]+)\s*\(', text, re.IGNORECASE)
+    if m is None:
+        m = _fallback_action_match(text)  # gui-plus 等模型把 Action 行写成描述、调用另起一行
     if m:
         action_name = m.group(1).lower()
         start = m.end()  # '(' 之后
@@ -639,7 +675,8 @@ def mode_click(client, instruction):
                 if act is None:
                     feedback = ("[系统反馈] 你上一步的回复未能解析出有效动作。"
                                 "请严格按以下格式输出，动作必须来自动作空间：\n"
-                                "Thought: ...\nAction: 动作名(参数=值)")
+                                "Thought: ...\nAction: 动作名(参数=值)\n"
+                                "例如：Action: click(point='<point>960 540</point>')")
                     log_write("已注入格式纠正反馈")
                 time.sleep(sec)
                 continue

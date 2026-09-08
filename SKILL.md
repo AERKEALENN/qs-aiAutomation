@@ -19,7 +19,7 @@ python main.py --screenshot         # 仅截图
 ## 工作流程
 
 1. 截取全屏发给 UI-TARS
-2. 模型输出 `Thought: ...` + `Action: click(point='(x,y)')`，坐标由模型直接给出（绝对像素）
+2. 模型输出 `Thought: ...` + `Action: click(point='(x,y)')`，坐标由模型直接给出（绝对像素）；解析带兜底，调用独立成行也能识别（兼容 gui-plus 等模型）
 3. 本地解析并执行动作，每步携带完整动作历史（持续上下文，永不裁剪；任务指令只随第 1 步发送，历史截图可按 `HISTORY_IMG_MODE` 降质省 token，历史回复已去思维链），循环直到 `finished()`
 
 ## 配置
