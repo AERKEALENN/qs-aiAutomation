@@ -127,6 +127,18 @@ Thought: ...
 Action: ...
 """
 
+# 坐标约定随 COORD_NORM 注入：UI-TARS 原生像素；Qwen3-VL 系列原生 0~999 归一化。
+# 明示坐标系，避免模型按训练习惯猜（猜错 = 点击系统性偏移）。
+if COORD_NORM == 'norm1000':
+    SYSTEM_PROMPT += (
+        "\n## Coordinate Format\n"
+        "- Coordinates in actions are normalized to the 0~999 range relative to "
+        "the screenshot you receive (0 = left/top edge, 999 = right/bottom edge).")
+else:
+    SYSTEM_PROMPT += (
+        "\n## Coordinate Format\n"
+        "- Coordinates in actions are absolute pixels on the screenshot you receive.")
+
 USER_TEXT = (
     "Please generate the next move according to the UI screenshot, "
     "instruction and previous actions.\n\nInstruction: {inst}"
