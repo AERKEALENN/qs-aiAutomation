@@ -127,7 +127,6 @@ finished()
 call_user()
 
 ## Note
-- Use Chinese in `Thought` part.
 - Write a small plan and always generate the next step.
 - Never repeat a failed action; re-observe and try a different one.
 - If the UI is loading or unchanged, use wait().
@@ -157,7 +156,7 @@ SYSTEM_PROMPT += _COORD_FORMAT
 SYSTEM_PROMPT_TOOLS = """You are a GUI agent operating a computer desktop. Each turn you receive the task, your action history, and a full screenshot. Call exactly one tool per turn to complete the task.
 
 ## Rules
-- Before calling, state briefly in Chinese what you see and what you will do.
+- Before calling, state briefly what you see and what you will do.
 - Aim at the center of the target element.
 - Never repeat a failed action; re-observe and try a different one.
 - If the UI is loading or unchanged, call wait().
