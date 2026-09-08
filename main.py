@@ -52,7 +52,11 @@ API_TIMEOUT = int(os.getenv('API_TIMEOUT', '120'))
 MAX_STEPS = int(os.getenv('MAX_STEPS', '15'))
 WAIT_MAX = int(os.getenv('API_WAIT_MAX', '5'))          # wait() 动作的最大秒数
 IMG_SCALE = float(os.getenv('IMG_SCALE', '1.0'))        # 发给模型的截图缩放（<1 省流量）
-IMG_QUALITY = int(os.getenv('IMG_QUALITY', '90'))       # JPEG 压缩质量（1~100，越高越清晰）
+IMG_QUALITY = float(os.getenv('IMG_QUALITY', '90'))      # JPEG 压缩质量：1~100，或 ≤1 的比例写法（0.75=75）
+if 0 < IMG_QUALITY <= 1:
+    IMG_QUALITY = int(round(IMG_QUALITY * 100))          # 0.75 → 75（比例自动换算）
+else:
+    IMG_QUALITY = int(IMG_QUALITY)
 COORD_NORM = os.getenv('COORD_NORM', 'pixel')           # pixel=绝对像素 | norm1000=0~999 归一化
 HISTORY_IMG_MODE = os.getenv('HISTORY_IMG_MODE', 'full')  # 历史截图：full=全质量 | recent2=最近2张高清其余降质 | text_only=历史不带图
 KEEP_THINK = os.getenv('KEEP_THINK', 'off').strip().lower()  # on=历史保留 <think> 思维链随每步重发 | off=剥掉（默认）

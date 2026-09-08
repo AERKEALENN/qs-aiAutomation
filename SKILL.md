@@ -31,7 +31,7 @@ python main.py --screenshot         # 仅截图
 - `MAX_STEPS` — 最大执行步数
 - `IMG_SCALE` — 截图缩放（1.0 原始分辨率，坐标自动还原）
 - `COORD_NORM` — `pixel`（官方权重）或 `norm1000`（归一化坐标的部署，如 Qwen3-VL 系列）
-- `IMG_QUALITY` — 发送截图的 JPEG 压缩质量（1~100，默认 90）
+- `IMG_QUALITY` — 发送截图的 JPEG 压缩质量（1~100，默认 90；也接受 0.75 这类比例写法）
 - `HISTORY_IMG_MODE` — 历史截图发送方式：`full`（默认，全部高清）/ `recent2`（最近 2 张高清、更早降质）/ `text_only`（历史不带图最省 token）
 - `KEEP_THINK` — 历史回复是否保留 `<think>` 思维链（`off` 默认剥掉 / `on` 保留重发）
 - `ENABLE_THINKING` — 思考开关（请求层面）：留空跟随端点默认 / `on` 开思考 / `off` 关思考；字段名用 `ENABLE_THINKING_FIELD` 选 `enable_thinking`（默认）或 `enableThinking`
