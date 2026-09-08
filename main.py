@@ -523,8 +523,12 @@ def execute_action(act, args, W, H, paste_text=None):
         if pt:
             x, y = _loc(pt, W, H)
             pyautogui.moveTo(x, y, duration=0.2)
-        pyautogui.scroll(mag if direction.startswith('up') else -mag)
-        return True, f"滚动 {direction} {mag}"
+        # Windows 的 mouse_event 滚轮 dwData 单位是 1/120 格（WHEEL_DELTA），
+        # pyautogui 不做换算直接透传，scroll(5) 实际只滚 5/120 格 ≈ 几像素。
+        # 乘 120 后 magnitude=1 恰好一格滚轮（约 3 行文本）。
+        notches = mag * 120 if platform.system() == 'Windows' else mag
+        pyautogui.scroll(notches if direction.startswith('up') else -notches)
+        return True, f"滚动 {direction} {mag} 格"
 
     return False, f"未知动作 {act}（不在动作空间内）"
 
