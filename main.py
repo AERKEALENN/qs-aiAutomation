@@ -557,8 +557,27 @@ def _looks_like_tools_error(e):
 POINT_KEYS = ('point', 'start_box', 'start_point', 'position', 'coordinate')
 
 
+def _num(v):
+    """数值或纯数字字符串 → float；其余 None（bool 显式排除，它是 int 子类）。"""
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    if isinstance(v, str) and re.fullmatch(r'-?\d+(?:\.\d+)?', v.strip()):
+        return float(v)
+    return None
+
+
 def extract_point(args, keys=POINT_KEYS, use_pos=True):
-    """按多种参数名提取坐标：point / start_box(Qwen风格) / x=,y= / 裸坐标(取前两个数)。"""
+    """从动作参数中提取坐标——各模型输出形状的统一适配层。
+
+    依序尝试：
+    1. 坐标键下的值：{"x":..,"y":..} / [x,y] / "(x,y)" / "<point>x y</point>" 均可；
+    2. 顶层 x=,y= 平铺；
+    3. 压平错位：{"point": 174, "y": "981"} ← {"point": {"x": 174, "y": 981}}
+       （模型把嵌套坐标对象压平后，x 常留在原键上、y 落到顶层；Nex-N2.5 实测）；
+    4. 裸参数兜底（取前两个数字）。
+    """
     for k in keys:
         if k in args:
             pt = parse_point(args[k])
@@ -568,6 +587,17 @@ def extract_point(args, keys=POINT_KEYS, use_pos=True):
         pt = parse_point(f"{args['x']},{args['y']}")
         if pt:
             return pt
+    # 压平错位：坐标键退化成单个数字时，另一半在顶层 y/x 上
+    for k in keys:
+        v = _num(args.get(k))
+        if v is None:
+            continue
+        other_y = _num(args.get('y'))
+        if other_y is not None:
+            return v, other_y
+        other_x = _num(args.get('x'))
+        if other_x is not None:
+            return other_x, v
     if use_pos:
         pos = args.get('_pos') or []
         if pos:
@@ -649,7 +679,7 @@ def execute_action(act, args, W, H, paste_text=None):
 
     if act in ('click', 'left_single', 'left_click', 'tap'):
         if not pt:
-            return False, "click 缺少坐标参数"
+            return False, f"click 缺少坐标参数（收到: {args}）"
         x, y = _loc(pt, W, H)
         pyautogui.moveTo(x, y, duration=0.05)
         pyautogui.click()
@@ -657,7 +687,7 @@ def execute_action(act, args, W, H, paste_text=None):
 
     if act in ('left_double', 'double_click', 'double'):
         if not pt:
-            return False, "left_double 缺少坐标参数"
+            return False, f"left_double 缺少坐标参数（收到: {args}）"
         x, y = _loc(pt, W, H)
         pyautogui.moveTo(x, y, duration=0.05)
         pyautogui.doubleClick()
@@ -665,7 +695,7 @@ def execute_action(act, args, W, H, paste_text=None):
 
     if act in ('right_single', 'right_click', 'right'):
         if not pt:
-            return False, "right_single 缺少坐标参数"
+            return False, f"right_single 缺少坐标参数（收到: {args}）"
         x, y = _loc(pt, W, H)
         pyautogui.moveTo(x, y, duration=0.05)
         pyautogui.click(button='right')
@@ -680,7 +710,7 @@ def execute_action(act, args, W, H, paste_text=None):
                 sp = (float(nums[0]), float(nums[1]))
                 ep = (float(nums[2]), float(nums[3]))
         if not (sp and ep):
-            return False, "drag 缺少起止坐标参数"
+            return False, f"drag 缺少起止坐标参数（收到: {args}）"
         x1, y1 = _loc(sp, W, H)
         x2, y2 = _loc(ep, W, H)
         pyautogui.moveTo(x1, y1, duration=0.2)
@@ -692,7 +722,7 @@ def execute_action(act, args, W, H, paste_text=None):
     if act in ('hotkey', 'hot_key', 'key'):
         keys = [k for k in re.split(r'[\s+]+', (args.get('key') or '').strip()) if k]
         if not keys:
-            return False, "hotkey 缺少按键参数"
+            return False, f"hotkey 缺少按键参数（收到: {args}）"
         if platform.system() == 'Darwin':
             keys = ['command' if k in ('cmd', 'command') else k for k in keys]
         else:
@@ -703,7 +733,7 @@ def execute_action(act, args, W, H, paste_text=None):
     if act in ('type', 'write', 'input', 'paste'):
         content = args.get('content') or paste_text or ''
         if not content:
-            return False, "type 缺少内容参数"
+            return False, f"type 缺少内容参数（收到: {args}）"
         _paste(content)
         return True, f"输入 \"{content}\""
 
