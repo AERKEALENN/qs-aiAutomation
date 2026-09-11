@@ -53,7 +53,8 @@ cp .env.example .env
 | `KEEP_THINK` | | 历史回复是否保留 `<think>` 思维链：`off`=剥掉只留 Thought+Action（默认）；`on`=原样保留并随每步重发 |
 | `ENABLE_THINKING` | | 思考开关（请求层面）：留空=不发字段、跟随端点默认（默认）；`on`=请求开启思考；`off`=请求关闭思考（省 token） |
 | `ENABLE_THINKING_FIELD` | | 思考字段名：`enable_thinking`（默认）或 `enableThinking`，随端点而定 |
-| `MAX_TOKENS` | | 单次回复 token 上限，默认 `1024`；开启思考时思维链也占用此额度，建议调大 |
+| `MAX_TOKENS` | | 单次回复 token 上限，默认 `8192`；思维链与动作共用此额度，推理模型别调小（否则想完了没额度输出动作） |
+| `TEMPERATURE` | | 采样温度：留空=请求里不带该参数、跟随模型自身默认（推荐）；`0`=贪心解码。各模型官方推荐值不同（如 Ling 3.0 思考模式推荐 0.6） |
 | `CALL_STYLE` | | 调用风格：`tools`=JSON Schema 工具调用（OpenAI Function Calling 标准，多模型通用，默认）；`text`=Thought/Action 文本协议（UI-TARS 系模型）。端点拒绝 tools 时自动降级 |
 
 ### 4. 使用

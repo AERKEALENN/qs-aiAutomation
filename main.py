@@ -63,7 +63,8 @@ KEEP_THINK = os.getenv('KEEP_THINK', 'off').strip().lower()  # on=历史保留 <
 
 ENABLE_THINKING = os.getenv('ENABLE_THINKING', '').strip().lower()  # 思考开关：''=不发字段(端点默认) | on=请求开思考 | off=请求关思考
 ENABLE_THINKING_FIELD = os.getenv('ENABLE_THINKING_FIELD', 'enable_thinking').strip()  # 思考字段名：enable_thinking | enableThinking（随端点而定）
-MAX_TOKENS = int(os.getenv('MAX_TOKENS', '1024'))  # 单次回复 token 上限（思维链也占用此额度，开思考时建议调大）
+MAX_TOKENS = int(os.getenv('MAX_TOKENS', '8192'))  # 单次回复 token 上限（思维链也占用此额度，推理模型要给足）
+TEMPERATURE = os.getenv('TEMPERATURE', '').strip()  # 采样温度：留空=不发该参数、跟随模型默认 | 数字=显式指定（0=贪心）
 CALL_STYLE = os.getenv('CALL_STYLE', 'tools').strip().lower()  # tools=JSON Schema 工具调用（多模型通用，默认） | text=Thought/Action 文本协议（UI-TARS 系）
 HISTORY_IMG_MAX = int(os.getenv('HISTORY_IMG_MAX', '6'))  # 历史截图最多保留张数（更早的退化为纯文本），0=不限
 
@@ -95,6 +96,17 @@ if ENABLE_THINKING_FIELD not in ('enable_thinking', 'enableThinking'):
 if MAX_TOKENS <= 0:
     print("错误：MAX_TOKENS 必须为正整数")
     sys.exit(1)
+if TEMPERATURE:
+    try:
+        TEMPERATURE = float(TEMPERATURE)
+    except ValueError:
+        print("错误：TEMPERATURE 必须是数字（如 0.6 或 0）；留空=不发该参数、跟随模型默认")
+        sys.exit(1)
+    if not (0.0 <= TEMPERATURE <= 2.0):
+        print("错误：TEMPERATURE 应在 0~2 之间")
+        sys.exit(1)
+else:
+    TEMPERATURE = None  # 留空：请求里不带 temperature，交给模型/端点自身的默认值
 if CALL_STYLE not in ('tools', 'text'):
     print("错误：CALL_STYLE 只能是 tools 或 text")
     sys.exit(1)
@@ -360,10 +372,11 @@ def call_model(client, messages, label="", tools=None):
     kwargs = {
         'model': MODEL,
         'messages': messages,
-        'temperature': 0.0,
         'max_tokens': MAX_TOKENS,
         'timeout': API_TIMEOUT,
     }
+    if TEMPERATURE is not None:  # 留空时不发该参数：各模型官方推荐值不同（Ling 3.0 思考模式为 0.6）
+        kwargs['temperature'] = TEMPERATURE
     if tools:
         kwargs['tools'] = tools
         kwargs['tool_choice'] = 'auto'
@@ -839,6 +852,7 @@ def mode_click(client, instruction):
     log_write(f"配置: CALL_STYLE={CALL_STYLE}  COORD_NORM={COORD_NORM}  IMG_SCALE={IMG_SCALE}  IMG_QUALITY={IMG_QUALITY}  "
               f"HISTORY_IMG_MODE={HISTORY_IMG_MODE}  KEEP_THINK={KEEP_THINK}  "
               f"ENABLE_THINKING={ENABLE_THINKING or '未发送'}  MAX_TOKENS={MAX_TOKENS}  "
+              f"TEMPERATURE={TEMPERATURE if TEMPERATURE is not None else '模型默认'}  "
               f"MAX_STEPS={MAX_STEPS}  API_WAIT_MAX={WAIT_MAX}  API_TIMEOUT={API_TIMEOUT}")
     log_write(f"屏幕: {sw}x{sh}")
     log_write("=" * 56)
