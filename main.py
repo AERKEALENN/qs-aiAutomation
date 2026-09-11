@@ -112,6 +112,18 @@ os.makedirs(PHOTOS_DIR, exist_ok=True)
 os.makedirs(LOG_DIR, exist_ok=True)
 
 RUN_DIR = None
+_RUN_LOG = None  # 运行期日志写入回调（mode_click 设置；供执行层写警告）
+
+
+def _warn(msg):
+    """执行层警告：控制台与本次运行日志双写（日志留在文件里便于事后诊断）。"""
+    line = f"[警告] {msg}"
+    print(line, flush=True)
+    if _RUN_LOG:
+        try:
+            _RUN_LOG(line)
+        except Exception:
+            pass
 
 
 # ── UI-TARS 官方风格提示词 ──────────────────────────────
@@ -655,8 +667,16 @@ def _mask_url(url):
     return re.sub(r'\?.*$', '?***', url)
 
 def _loc(pt, W, H):
-    """模型坐标 → 屏幕坐标，并钳制到屏幕范围内（防坐标幻觉越界）。"""
+    """模型坐标 → 屏幕坐标，并钳制到屏幕范围内（防坐标幻觉越界）。
+
+    换算后越界时告警：这是坐标系配错的典型信号（钳制会静默点到屏幕边缘），
+    与其让人眼看点击偏了才发现，不如日志直接喊出来。
+    """
     x, y = to_screen(pt, W, H)
+    if not (0 <= x < W and 0 <= y < H):
+        _warn(f"坐标 {pt} 换算后越界（{int(x)},{int(y)} 超出 {W}x{H}）——坐标系可能配错："
+              f"当前 COORD_NORM={COORD_NORM}（0~999 归一化模型应设 norm1000；"
+              f"绝对像素模型请确认 IMG_SCALE 与实际一致），已钳制到屏幕边缘")
     x = max(0, min(int(x), W - 1))
     y = max(0, min(int(y), H - 1))
     return x, y
@@ -807,6 +827,9 @@ def mode_click(client, instruction):
     def log_write(text):
         log_fh.write(str(text) + '\n')
         log_fh.flush()
+
+    global _RUN_LOG
+    _RUN_LOG = log_write
 
     sw, sh = pyautogui.size()
     log_write("=" * 56)
