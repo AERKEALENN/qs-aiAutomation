@@ -14,6 +14,8 @@ import io
 import json
 import sys
 import time
+import shutil
+import subprocess
 import base64
 import platform
 import ctypes
@@ -150,6 +152,7 @@ right_single(point='<point>x1 y1</point>')
 drag(start_point='<point>x1 y1</point>', end_point='<point>x2 y2</point>')
 hotkey(key='<key1> <key2> ...')
 type(content='xxx')
+open_app(name='<app name or path>')
 scroll(point='<point>x1 y1</point>', direction='down or up', magnitude='<value>')
 wait()
 finished()
@@ -158,6 +161,7 @@ call_user()
 ## Note
 - Write a small plan and always generate the next step.
 - Never repeat a failed action; re-observe and try a different one.
+- To launch a program or switch to one already running, use open_app(name=...) instead of hunting for its icon.
 - If the UI is loading or unchanged, use wait().
 - Call finished() only with visible evidence of success.
 
@@ -190,6 +194,7 @@ SYSTEM_PROMPT_TOOLS = """You are a GUI agent operating a computer desktop. Each 
 - Never repeat a failed action; re-observe and try a different one.
 - If the UI is loading or unchanged, call wait().
 - type() pastes at the current focus; focus the right input field first.
+- To launch an app or bring an already-running window to the front, call open_app(name='...') instead of hunting for its icon.
 - Prefer the shortest path.
 
 ## Termination
@@ -220,6 +225,10 @@ def _build_tools():
            {"key": {"type": "string"}}, ["key"]),
         fn("type", "Paste text at the current focus (supports Chinese).",
            {"content": {"type": "string"}}, ["content"]),
+        fn("open_app",
+           "Launch an app by name or path, or switch to it if it is already running "
+           "(e.g. 'notepad', '微信', 'C:/.../x.exe').",
+           {"name": {"type": "string"}}, ["name"]),
         fn("scroll", "Scroll the wheel. 1 notch ≈ 3 lines.",
            {"point": pt(),
             "direction": {"type": "string", "enum": ["down", "up"]},
@@ -439,6 +448,8 @@ KNOWN_ACTIONS = frozenset((
     'drag', 'hotkey', 'hot_key', 'key',
     'type', 'write', 'input', 'paste',
     'scroll', 'wait',
+    # 打开 / 切换应用（别名表见 OPEN_APP_ACTIONS）
+    'open_app', 'launch_app', 'start_app', 'open', 'launch',
     'finished', 'finish', 'done', 'call_user',
 ))
 
@@ -671,6 +682,389 @@ def parse_instruction(cmd):
     return cmd.strip(), None
 
 
+# ---- 打开 / 激活应用 ---------------------------------
+
+APP_WAIT_MAX = 6.0   # 启动后等窗口出现的上限（秒）
+APP_POLL = 0.4       # 等待窗口时的轮询间隔（秒）
+
+# execute_action 认的全部"打开应用"别名（文本协议解析兜底也只认这里面的名字）
+OPEN_APP_ACTIONS = frozenset(("open_app", "launch_app", "start_app", "open", "launch"))
+
+# 常见应用别名：模型给中文名 / 俗名时直接映射到可执行文件或系统协议。
+# 表里没有的交给 PATH / 开始菜单快捷方式 / ShellExecute（App Paths、协议 URI）兜底。
+APP_ALIASES = {
+    # 系统自带
+    "notepad": "notepad", "记事本": "notepad",
+    "calc": "calc", "calculator": "calc", "计算器": "calc",
+    "mspaint": "mspaint", "paint": "mspaint", "画图": "mspaint",
+    "explorer": "explorer", "资源管理器": "explorer", "文件资源管理器": "explorer",
+    "cmd": "cmd", "命令提示符": "cmd", "命令行": "cmd",
+    "powershell": "powershell",
+    "wt": "wt", "终端": "wt", "windows terminal": "wt",
+    "taskmgr": "taskmgr", "任务管理器": "taskmgr",
+    "control": "control", "控制面板": "control",
+    "regedit": "regedit", "注册表": "regedit",
+    "mstsc": "mstsc", "远程桌面": "mstsc",
+    "snippingtool": "ms-screenclip:", "截图": "ms-screenclip:", "截图工具": "ms-screenclip:",
+    "settings": "ms-settings:", "设置": "ms-settings:",
+    "store": "ms-windows-store:", "应用商店": "ms-windows-store:", "微软商店": "ms-windows-store:",
+    "photos": "ms-photos:", "照片": "ms-photos:",
+    "camera": "microsoft.windows.camera:", "相机": "microsoft.windows.camera:",
+    "clock": "ms-clock:", "时钟": "ms-clock:", "闹钟": "ms-clock:",
+    "maps": "bingmaps:", "地图": "bingmaps:",
+    # 常用软件（装了才打得开，没装会返回可读的失败说明）
+    "edge": "msedge", "microsoft edge": "msedge", "浏览器": "msedge",
+    "chrome": "chrome", "google chrome": "chrome", "谷歌浏览器": "chrome",
+    "firefox": "firefox", "火狐": "firefox",
+    "wechat": "WeChat", "微信": "WeChat",
+    "qq": "QQ", "tim": "TIM",
+    "dingtalk": "DingTalk", "钉钉": "DingTalk",
+    "feishu": "Feishu", "lark": "Feishu", "飞书": "Feishu",
+    "vscode": "Code", "vs code": "Code", "code": "Code",
+    "word": "winword", "excel": "excel", "powerpoint": "powerpnt", "ppt": "powerpnt",
+    "wps": "wps", "网易云音乐": "cloudmusic", "网易云": "cloudmusic", "qq音乐": "QQMusic",
+    "steam": "steam", "obs": "obs64",
+}
+
+
+class WindowInfo:
+    """一个顶层窗口（枚举结果）：hwnd + 所属进程 exe + 标题。"""
+
+    __slots__ = ("hwnd", "pid", "exe", "title")
+
+    def __init__(self, hwnd: int, pid: int = 0, exe: str = "", title: str = ""):
+        self.hwnd = hwnd
+        self.pid = pid
+        self.exe = exe
+        self.title = title
+
+    def __repr__(self) -> str:
+        return (f"WindowInfo(hwnd={self.hwnd}, pid={self.pid}, "
+                f"exe={self.exe!r}, title={self.title!r})")
+
+
+_win_api_cache = None  # None=没建过；{} = 非 Windows / 绑定失败；dict = 可用
+
+
+def _win_api():
+    """ctypes 的 Windows API 绑定（只建一次）；非 Windows 或失败返回 None。"""
+    global _win_api_cache
+    if _win_api_cache is not None:
+        return _win_api_cache or None
+    if platform.system() != "Windows":
+        _win_api_cache = {}
+        return None
+    try:
+        from ctypes import wintypes
+
+        u32 = ctypes.WinDLL("user32", use_last_error=True)
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        u32.EnumWindows.argtypes = [proc, wintypes.LPARAM]
+        u32.EnumWindows.restype = wintypes.BOOL
+        u32.IsWindowVisible.argtypes = [wintypes.HWND]
+        u32.IsWindowVisible.restype = wintypes.BOOL
+        u32.IsIconic.argtypes = [wintypes.HWND]
+        u32.IsIconic.restype = wintypes.BOOL
+        u32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+        u32.GetWindowTextLengthW.restype = ctypes.c_int
+        u32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        u32.GetWindowTextW.restype = ctypes.c_int
+        u32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        u32.GetWindowThreadProcessId.restype = wintypes.DWORD
+        u32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        u32.ShowWindow.restype = wintypes.BOOL
+        u32.SetForegroundWindow.argtypes = [wintypes.HWND]
+        u32.SetForegroundWindow.restype = wintypes.BOOL
+        u32.BringWindowToTop.argtypes = [wintypes.HWND]
+        u32.BringWindowToTop.restype = wintypes.BOOL
+        u32.GetForegroundWindow.restype = wintypes.HWND
+        k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        k32.OpenProcess.restype = wintypes.HANDLE
+        k32.QueryFullProcessImageNameW.argtypes = [
+            wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+            ctypes.POINTER(wintypes.DWORD)]
+        k32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        k32.CloseHandle.restype = wintypes.BOOL
+        _win_api_cache = {"user32": u32, "kernel32": k32, "wintypes": wintypes}
+    except Exception:
+        _win_api_cache = {}
+    return _win_api_cache or None
+
+
+def _exe_of(api, pid: int) -> str:
+    """进程 id → 可执行文件名（小写，如 wechat.exe）；拿不到（无权限等）返回空串。"""
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    k32, wintypes = api["kernel32"], api["wintypes"]
+    try:
+        h = k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+    except Exception:
+        return ""
+    if not h:
+        return ""
+    try:
+        size = wintypes.DWORD(1024)
+        buf = ctypes.create_unicode_buffer(1024)
+        if not k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+            return ""
+        return os.path.basename(buf.value).lower()
+    except Exception:
+        return ""
+    finally:
+        try:
+            k32.CloseHandle(h)
+        except Exception:
+            pass
+
+
+def list_windows() -> list[WindowInfo]:
+    """枚举可见的顶层窗口（按 z 序，最前面的在前）。非 Windows / 失败返回空列表。"""
+    api = _win_api()
+    if not api:
+        return []
+    u32, wintypes = api["user32"], api["wintypes"]
+    proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    out: list[WindowInfo] = []
+
+    def _cb(hwnd, _lparam):
+        try:
+            if not u32.IsWindowVisible(hwnd):
+                return True
+            n = int(u32.GetWindowTextLengthW(hwnd))
+            title = ""
+            if n > 0:
+                buf = ctypes.create_unicode_buffer(n + 1)
+                u32.GetWindowTextW(hwnd, buf, n + 1)
+                title = (buf.value or "").strip()
+            pid = wintypes.DWORD(0)
+            u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            out.append(WindowInfo(hwnd=int(hwnd), pid=int(pid.value),
+                                  exe=_exe_of(api, pid.value), title=title))
+        except Exception:
+            pass
+        return True
+
+    try:
+        cb = proc(_cb)   # 回调对象要在 EnumWindows 调用期间存活，先绑到局部变量
+        u32.EnumWindows(cb, 0)
+    except Exception:
+        return out
+    return out
+
+
+def activate_window(hwnd: int) -> bool:
+    """把窗口带到前台：最小化则先还原；必要时抖一下 ALT 键解除前台权限限制。"""
+    api = _win_api()
+    if not api:
+        return False
+    u32 = api["user32"]
+    SW_SHOW, SW_RESTORE, VK_MENU, KEYEVENTF_KEYUP = 5, 9, 0x12, 0x0002
+    try:
+        u32.ShowWindow(hwnd, SW_RESTORE if u32.IsIconic(hwnd) else SW_SHOW)
+        if u32.SetForegroundWindow(hwnd):
+            return True
+        # SetForegroundWindow 有前台权限规则（非前台进程调用常直接失败）：
+        # 抖一下 ALT 键是社区常用解法，不行再退到 BringWindowToTop。
+        u32.keybd_event(VK_MENU, 0, 0, 0)
+        u32.keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0)
+        if u32.SetForegroundWindow(hwnd):
+            return True
+        u32.BringWindowToTop(hwnd)
+        return u32.GetForegroundWindow() == hwnd
+    except Exception:
+        return False
+
+
+def _normalize(s) -> str:
+    """应用名归一化：去引号 / 取文件名 / 去 .exe / 转小写。"""
+    t = str(s or "").strip().strip("\"'")
+    t = os.path.basename(t.replace("\\", "/"))
+    if t.lower().endswith(".exe"):
+        t = t[:-4]
+    return t.strip().lower()
+
+
+def _name_keys(name: str) -> list[str]:
+    """一个应用名 → 一组候选匹配键（原名、文件名主干、别名目标）。"""
+    keys: list[str] = []
+
+    def add(v):
+        k = _normalize(v)
+        if k and k not in keys:
+            keys.append(k)
+
+    add(name)
+    alias = APP_ALIASES.get(str(name or "").strip().lower()) or APP_ALIASES.get(_normalize(name))
+    if alias:
+        add(alias)
+    return keys
+
+
+def _window_match(w: WindowInfo, keys: list[str]) -> bool:
+    stem = _normalize(w.exe)
+    title = (w.title or "").lower()
+    for k in keys:
+        if not k or k.endswith(":") or "://" in k:
+            continue
+        if stem and (stem == k or (len(k) >= 3 and (k in stem or stem in k))):
+            return True
+        if len(k) >= 2 and k in title:
+            return True
+    return False
+
+
+def _find_running(name: str, wins: list[WindowInfo]) -> WindowInfo | None:
+    """在已运行的窗口里找目标应用；同类里优先标题非空的（更像主窗口）。"""
+    keys = _name_keys(name)
+    best = None
+    for w in wins:
+        if not _window_match(w, keys):
+            continue
+        if best is None or (not best.title and w.title):
+            best = w
+    return best
+
+
+def find_start_menu_shortcut(name: str) -> str | None:
+    """在开始菜单（用户 + 公共 Programs）里按名字找 .lnk/.url 快捷方式。
+
+    覆盖绝大多数安装版软件（含中文名）：Windows 的应用注册表很多不在 PATH 里，
+    但装完一定会在开始菜单留快捷方式。先找完全同名的，再退到包含关系。
+    """
+    key = _normalize(name)
+    if not key:
+        return None
+    roots = []
+    for env in ("APPDATA", "ProgramData"):
+        base = os.environ.get(env)
+        if base:
+            roots.append(os.path.join(base, "Microsoft", "Windows", "Start Menu", "Programs"))
+    partial = None
+    for root in roots:
+        if not os.path.isdir(root):
+            continue
+        for dirpath, _dirnames, filenames in os.walk(root):
+            for fn in filenames:
+                if not fn.lower().endswith((".lnk", ".url")):
+                    continue
+                stem = _normalize(os.path.splitext(fn)[0])
+                if stem == key:
+                    return os.path.join(dirpath, fn)
+                if partial is None and len(key) >= 2 and (key in stem or stem in key):
+                    partial = os.path.join(dirpath, fn)
+    return partial
+
+
+def resolve_app_targets(name: str) -> list[str]:
+    """应用名 → 依次尝试的启动目标（路径 / 别名 / PATH / 快捷方式 / 原名兜底）。"""
+    raw = str(name or "").strip().strip("\"'")
+    if not raw:
+        return []
+    targets: list[str] = []
+
+    def add(t):
+        t = str(t or "").strip()
+        if t and t not in targets:
+            targets.append(t)
+
+    if os.path.exists(raw):
+        add(raw)                                   # 模型直接给了路径
+    alias = APP_ALIASES.get(raw.lower()) or APP_ALIASES.get(_normalize(raw))
+    if alias:
+        add(alias)
+    for cand in (raw, raw + ".exe"):
+        p = shutil.which(cand)
+        if p:
+            add(p)                                 # PATH 里的可执行文件
+    for cand in (raw, alias or ""):
+        if cand:
+            lnk = find_start_menu_shortcut(cand)
+            if lnk:
+                add(lnk)                           # 开始菜单快捷方式
+    add(raw)                                       # ShellExecute 兜底：App Paths / 协议 URI
+    return targets
+
+
+def launch_target(target: str) -> bool:
+    """启动一个目标（exe / 路径 / .lnk / .url / 协议 URI）；成功返回 True。
+
+    Windows 走 ShellExecute（os.startfile）：能解析 App Paths、协议 URI 与快捷方式，
+    比 subprocess 直接起 exe 覆盖更全；注册表里没有的会抛错，这里吞掉返回 False。
+    """
+    if not target:
+        return False
+    try:
+        if platform.system() == "Windows":
+            os.startfile(target)  # noqa: S606 —— 就是 ShellExecuteW，参数是用户/模型给的名字
+        elif platform.system() == "Darwin":
+            subprocess.Popen(["open", target])
+        else:
+            subprocess.Popen(["xdg-open", target])
+        return True
+    except Exception:
+        return False
+
+
+def open_app(name: str, *, windows=None, activate=None, launch=None,
+             wait_max: float | None = None, sleep=time.sleep) -> tuple[bool, str]:
+    """打开某个软件；已经在运行就切到它的窗口（还原最小化 + 置前），不重复开一个。
+
+    顺序：先找已运行窗口（按进程名 / 窗口标题匹配）→ 别名 / PATH / 开始菜单快捷
+    方式 / ShellExecute 逐个尝试启动 → 启动后轮询等窗口出现再置前。
+    windows / activate / launch / sleep 是给测试注入的钩子，默认是上面的真实实现。
+    """
+    raw = str(name or "").strip()
+    if not raw:
+        return False, "open_app 缺少应用名（收到空参数）"
+
+    win_list = windows or list_windows
+    win_activate = activate or activate_window
+    win_launch = launch or launch_target
+    budget = APP_WAIT_MAX if wait_max is None else max(0.0, float(wait_max))
+
+    def find():
+        try:
+            return _find_running(raw, win_list() or [])
+        except Exception:
+            return None
+
+    hit = find()
+    if hit is not None:
+        if win_activate(hit.hwnd):
+            label = hit.title or hit.exe or raw
+            return True, f"已切到运行中的「{label}」窗口（{hit.exe or '进程未知'}）"
+        return False, (f"「{hit.title or hit.exe or raw}」已经在运行，但没能把它切到前台"
+                       f"（可以再试一次 open_app，或直接用坐标点任务栏图标）")
+
+    targets = resolve_app_targets(raw)
+    launched = None
+    for t in targets:
+        if win_launch(t):
+            launched = t
+            break
+    if launched is None:
+        tried = "、".join(targets) or raw
+        return False, (f"没能打开「{raw}」：找不到这个应用（试过：{tried}）。"
+                       f"可以改传完整路径（如 C:/Program Files/.../x.exe），或换一个更常见的名字。")
+
+    if budget <= 0:
+        return True, f"已启动「{raw}」（{os.path.basename(str(launched)) or launched}）"
+
+    deadline = time.time() + budget
+    while True:
+        hit = find()
+        if hit is not None:
+            if win_activate(hit.hwnd):
+                return True, f"已启动并切到「{hit.title or hit.exe or raw}」"
+            return True, f"已启动「{raw}」（窗口已出现，但置前没生效，可以再试一次 open_app）"
+        if time.time() >= deadline:
+            break
+        sleep(APP_POLL)
+    return True, (f"已启动「{raw}」，但 {budget:.0f}s 内没等到窗口出现"
+                  f"（界面可能还在加载，可以用 wait() 再等一会儿）")
+
+
 # ── 动作执行 ───────────────────────────────────────────
 
 def _mask_url(url):
@@ -708,6 +1102,25 @@ def execute_action(act, args, W, H, paste_text=None):
 
     返回 (是否成功, 简短描述)。失败时调用方会把描述反馈给模型。
     """
+    act = (act or '').lower()
+    if act in OPEN_APP_ACTIONS:
+        # 打开应用不需要 pyautogui：走系统 ShellExecute
+        nm = ""
+        for key in ("name", "app", "application", "target", "content", "value"):
+            v = args.get(key)
+            if isinstance(v, str) and v.strip():
+                nm = v.strip()
+                break
+        if not nm:
+            pos = args.get("_pos") or []
+            if isinstance(pos, (list, tuple)) and pos:
+                nm = str(pos[0]).strip()
+            elif isinstance(pos, str):
+                nm = pos.strip()
+        if not nm:
+            return False, f"open_app 缺少应用名参数（收到: {args}）"
+        return open_app(nm)
+
     pt = extract_point(args)
 
     if act in ('click', 'left_single', 'left_click', 'tap'):

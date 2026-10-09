@@ -82,6 +82,7 @@ python main.py --screenshot
 | `drag(start_point=..., end_point=...)` | 按住拖拽 |
 | `hotkey(key='ctrl c')` | 组合快捷键 |
 | `type(content='xxx')` | 剪贴板粘贴输入（支持中文） |
+| `open_app(name='记事本')` | 打开软件；已在运行就直接切到它的窗口（不重复开一个） |
 | `scroll(point=..., direction='up/down', magnitude=n)` | 滚动 n 格滚轮（Windows 下已修正滚轮单位） |
 | `wait()` | 等待界面加载（不超过 `API_WAIT_MAX`） |
 | `finished()` | 任务完成，结束 |
