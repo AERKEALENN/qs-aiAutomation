@@ -163,6 +163,7 @@ call_user()
 - Never repeat a failed action; re-observe and try a different one.
 - To launch a program or switch to one already running, use open_app(name=...) instead of hunting for its icon.
 - If the UI is loading or unchanged, use wait().
+- type(content=...) pastes at the current focus; its content may contain newline characters and they are preserved. Focus the right input field first.
 - Call finished() only with visible evidence of success.
 
 ## Output Format
@@ -193,7 +194,7 @@ SYSTEM_PROMPT_TOOLS = """You are a GUI agent operating a computer desktop. Each 
 - Aim at the center of the target element.
 - Never repeat a failed action; re-observe and try a different one.
 - If the UI is loading or unchanged, call wait().
-- type() pastes at the current focus; focus the right input field first.
+- type() pastes at the current focus; focus the right input field first. Its content may contain newline characters and they are preserved.
 - To launch an app or bring an already-running window to the front, call open_app(name='...') instead of hunting for its icon.
 - Prefer the shortest path.
 
@@ -223,7 +224,7 @@ def _build_tools():
            {"start_point": pt(), "end_point": pt()}, ["start_point", "end_point"]),
         fn("hotkey", "Press a key combination, e.g. 'ctrl a'.",
            {"key": {"type": "string"}}, ["key"]),
-        fn("type", "Paste text at the current focus (supports Chinese).",
+        fn("type", "Paste text at the current focus (supports Chinese; newlines in content are preserved).",
            {"content": {"type": "string"}}, ["content"]),
         fn("open_app",
            "Launch an app by name or path, or switch to it if it is already running "
@@ -1089,9 +1090,19 @@ def _loc(pt, W, H):
     return x, y
 
 
+def _clipboard_text(content, windows=None):
+    """Windows 剪贴板按 CF_UNICODETEXT 约定用 CRLF，避免多行文本粘成一行。"""
+    text = str(content)
+    if windows is None:
+        windows = platform.system() == 'Windows'
+    if not windows:
+        return text
+    return text.replace('\r\n', '\n').replace('\r', '\n').replace('\n', '\r\n')
+
+
 def _paste(content):
     time.sleep(0.1)
-    pyperclip.copy(content)
+    pyperclip.copy(_clipboard_text(content))
     time.sleep(0.1)
     mod = 'command' if platform.system() == 'Darwin' else 'ctrl'
     pyautogui.hotkey(mod, 'v')

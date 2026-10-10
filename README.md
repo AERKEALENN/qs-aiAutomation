@@ -70,7 +70,7 @@ python main.py --analyze "这个界面有什么功能？"
 python main.py --screenshot
 ```
 
-支持便捷写法：`"打开记事本并输入 hello"` —— 模型执行 `type` 未给出内容时，自动使用 `并输入` 后面的文本。
+支持便捷写法：`"打开记事本并输入 hello"` —— 模型执行 `type` 未给出内容时，自动使用 `并输入` 后面的文本。`type` 的 `content` 可以包含换行符，粘贴时会被保留。
 
 ## 动作空间
 
@@ -81,7 +81,7 @@ python main.py --screenshot
 | `right_single(point='(x,y)')` | 右键单击 |
 | `drag(start_point=..., end_point=...)` | 按住拖拽 |
 | `hotkey(key='ctrl c')` | 组合快捷键 |
-| `type(content='xxx')` | 剪贴板粘贴输入（支持中文） |
+| `type(content='xxx')` | 剪贴板粘贴输入（支持中文、emoji 和多行文本；Windows 下按剪贴板规范转 CRLF） |
 | `open_app(name='记事本')` | 打开软件；已在运行就直接切到它的窗口（不重复开一个） |
 | `scroll(point=..., direction='up/down', magnitude=n)` | 滚动 n 格滚轮（Windows 下已修正滚轮单位） |
 | `wait()` | 等待界面加载（不超过 `API_WAIT_MAX`） |
