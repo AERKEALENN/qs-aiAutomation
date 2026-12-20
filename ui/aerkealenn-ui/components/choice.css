@@ -1,0 +1,102 @@
+/* 复选与单选：小方块、细线、选中时整块变黑。 */
+
+@layer components {
+  .ui-choice {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ui-space-2);
+    color: var(--ui-color-text);
+    font-family: var(--ui-font-sans);
+    font-size: var(--ui-text-md);
+    line-height: var(--ui-leading-snug);
+    cursor: pointer;
+  }
+
+  .ui-choice__input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .ui-choice__box {
+    position: relative;
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 17px;
+    height: 17px;
+    border: 1px solid var(--ui-color-line);
+    border-radius: 0;
+    background: var(--ui-color-field);
+    color: var(--ui-color-on-action);
+    transition:
+      background-color var(--ui-duration-fast) var(--ui-ease),
+      border-color var(--ui-duration-fast) var(--ui-ease);
+  }
+
+  .ui-choice:hover .ui-choice__box {
+    border-color: color-mix(
+      in srgb,
+      var(--ui-color-accent) 58%,
+      var(--ui-color-text)
+    );
+  }
+
+  .ui-choice__box::after {
+    content: "";
+    width: 8px;
+    height: 4px;
+    border-left: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    transform: translateY(1px) rotate(-45deg);
+    opacity: 0;
+    transition:
+      opacity var(--ui-duration-fast) var(--ui-ease),
+      transform var(--ui-duration-base) var(--ui-ease-out);
+  }
+
+  .ui-choice__input:checked + .ui-choice__box {
+    background: var(--ui-color-action);
+    border-color: var(--ui-color-action);
+  }
+
+  .ui-choice__input:checked + .ui-choice__box::after {
+    opacity: 1;
+    transform: translateY(-1px) rotate(-45deg);
+  }
+
+  .ui-choice__input:focus-visible + .ui-choice__box {
+    outline: 1px solid var(--ui-color-accent);
+    outline-offset: 3px;
+  }
+
+  .ui-choice__input:focus-visible {
+    outline: none;
+  }
+
+  .ui-choice:has(.ui-choice__input:disabled) {
+    opacity: 0.32;
+    cursor: not-allowed;
+  }
+
+  /* 单选 */
+  .ui-choice--radio .ui-choice__box {
+    border-radius: 50%;
+  }
+
+  .ui-choice--radio .ui-choice__box::after {
+    width: 7px;
+    height: 7px;
+    border: 0;
+    border-radius: 50%;
+    background: currentColor;
+    transform: none;
+  }
+
+  .ui-choice--radio .ui-choice__input:checked + .ui-choice__box::after {
+    transform: none;
+  }
+}

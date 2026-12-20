@@ -1,0 +1,50 @@
+/* 进度：一条细线，黑色是已完成，蓝色是强调。 */
+
+@layer components {
+  .ui-progress {
+    width: 100%;
+    height: 2px;
+    overflow: hidden;
+    border-radius: 0;
+    background: var(--ui-color-line-soft);
+  }
+
+  .ui-progress--sm {
+    height: 1px;
+  }
+
+  .ui-progress__bar {
+    display: block;
+    height: 100%;
+    border-radius: 0;
+    background: var(--ui-color-line);
+    transition: width var(--ui-duration-slow) var(--ui-ease);
+    animation: ui-progress-in var(--ui-duration-slower) var(--ui-ease-out) both;
+  }
+
+  @keyframes ui-progress-in {
+    from {
+      clip-path: inset(0 100% 0 0);
+    }
+
+    to {
+      clip-path: inset(0 0 0 0);
+    }
+  }
+
+  .ui-progress--accent .ui-progress__bar {
+    background: color-mix(
+      in srgb,
+      var(--ui-color-accent) 72%,
+      var(--ui-color-text)
+    );
+  }
+
+  .ui-progress--success .ui-progress__bar {
+    background: var(--ui-color-success);
+  }
+
+  .ui-progress--danger .ui-progress__bar {
+    background: var(--ui-color-danger);
+  }
+}

@@ -1,0 +1,63 @@
+/* 空状态：一个很小的记号、一句说明和一个动作，不画插画。 */
+
+@layer components {
+  .ui-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--ui-space-2);
+    width: 100%;
+    padding: var(--ui-space-8) var(--ui-space-4);
+    text-align: center;
+    font-family: var(--ui-font-sans);
+  }
+
+  .ui-empty__mark {
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    border: 1px solid var(--ui-color-line-soft);
+    border-radius: 0;
+    color: var(--ui-color-text-faint);
+    font-family: var(--ui-font-mono);
+    font-size: 14px;
+    line-height: 1;
+  }
+
+  .ui-empty__title {
+    margin-top: var(--ui-space-1);
+    color: var(--ui-color-text);
+    font-family: var(--ui-font-display);
+    font-size: var(--ui-text-xl);
+    font-weight: 600;
+    line-height: 1.2;
+    letter-spacing: -0.02em;
+  }
+
+  .ui-empty__text {
+    max-width: 36ch;
+    color: var(--ui-color-text-muted);
+    font-size: var(--ui-text-sm);
+    line-height: 1.6;
+  }
+
+  .ui-empty .ui-button {
+    margin-top: var(--ui-space-2);
+  }
+
+  .ui-empty--compact {
+    gap: var(--ui-space-1);
+    padding: var(--ui-space-6) var(--ui-space-4);
+  }
+
+  .ui-empty--compact .ui-empty__mark {
+    width: 26px;
+    height: 26px;
+    font-size: 12px;
+  }
+
+  .ui-empty--compact .ui-empty__title {
+    font-size: var(--ui-text-lg);
+  }
+}

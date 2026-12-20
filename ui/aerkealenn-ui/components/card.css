@@ -1,0 +1,60 @@
+/* 卡片：上下 2px 黑横线，左右 2px、16% 黑侧线；四边连接，不用阴影和圆角。 */
+
+@layer components {
+  .ui-card {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border-top: var(--ui-underline-width) solid var(--ui-color-line);
+    border-bottom: var(--ui-underline-width) solid var(--ui-color-line);
+    border-right: var(--ui-underline-width) solid
+      var(--ui-color-card-side);
+    border-left: var(--ui-underline-width) solid
+      var(--ui-color-card-side);
+    border-radius: 0;
+    background: var(--ui-color-surface);
+    box-shadow: none;
+    font-family: var(--ui-font-sans);
+  }
+
+
+  .ui-card__header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--ui-space-3);
+    padding: var(--ui-space-4) var(--ui-space-4) 0;
+  }
+
+  .ui-card__title {
+    color: var(--ui-color-text);
+    font-size: var(--ui-text-lg);
+    font-weight: 600;
+    line-height: var(--ui-leading-snug);
+    letter-spacing: -0.01em;
+  }
+
+  .ui-card__subtitle {
+    margin-top: 2px;
+    color: var(--ui-color-text-muted);
+    font-size: var(--ui-text-xs);
+    line-height: var(--ui-leading-snug);
+  }
+
+  .ui-card__body {
+    display: grid;
+    gap: var(--ui-space-3);
+    padding: var(--ui-space-4);
+    color: var(--ui-color-text-muted);
+    font-size: var(--ui-text-sm);
+    line-height: var(--ui-leading-snug);
+  }
+
+  .ui-card__footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--ui-space-3);
+    padding: var(--ui-space-3) var(--ui-space-4);
+    background: transparent;
+  }
+}

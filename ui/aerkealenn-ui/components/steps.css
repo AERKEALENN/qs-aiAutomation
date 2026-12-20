@@ -1,0 +1,113 @@
+/* 步骤条：每一步压在一小段横线上，完成是黑线，当前是主题色线。 */
+
+@layer components {
+  .ui-steps {
+    display: flex;
+    gap: var(--ui-space-3);
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-family: var(--ui-font-sans);
+  }
+
+  .ui-steps__item {
+    flex: 1 1 0;
+    min-width: 0;
+    padding-top: 10px;
+    border-top: 2px solid var(--ui-color-line-soft);
+    animation: ui-step-in var(--ui-duration-slow) var(--ui-ease-out) both;
+    transition: border-color var(--ui-duration-base) var(--ui-ease);
+  }
+
+  .ui-steps__item:nth-child(2) {
+    animation-delay: 55ms;
+  }
+
+  .ui-steps__item:nth-child(3) {
+    animation-delay: 110ms;
+  }
+
+  .ui-steps__item:nth-child(4) {
+    animation-delay: 165ms;
+  }
+
+  .ui-steps__item:nth-child(n + 5) {
+    animation-delay: 220ms;
+  }
+
+  @keyframes ui-step-in {
+    from {
+      opacity: 0;
+      filter: blur(3px);
+      transform: translateY(5px);
+    }
+  }
+
+  .ui-steps__item.is-done {
+    border-top-color: var(--ui-color-line);
+  }
+
+  .ui-steps__item[aria-current="step"] {
+    border-top-color: var(--ui-color-accent);
+  }
+
+  .ui-steps__index {
+    display: block;
+    margin-bottom: 6px;
+    color: var(--ui-color-text-faint);
+    font: 600 10px/1 var(--ui-font-mono);
+    letter-spacing: 0.12em;
+    transition: color var(--ui-duration-fast) var(--ui-ease);
+  }
+
+  .ui-steps__item.is-done .ui-steps__index {
+    color: var(--ui-color-text);
+  }
+
+  .ui-steps__item[aria-current="step"] .ui-steps__index {
+    color: var(--ui-color-accent);
+  }
+
+  .ui-steps__label {
+    display: block;
+    color: var(--ui-color-text-muted);
+    font-size: var(--ui-text-sm);
+    font-weight: 500;
+    line-height: 1.4;
+    transition: color var(--ui-duration-fast) var(--ui-ease);
+  }
+
+  .ui-steps__item.is-done .ui-steps__label {
+    color: var(--ui-color-text);
+  }
+
+  .ui-steps__item[aria-current="step"] .ui-steps__label {
+    color: var(--ui-color-text);
+    font-weight: 600;
+  }
+
+  .ui-steps--vertical {
+    flex-direction: column;
+    gap: 0;
+  }
+
+  .ui-steps--vertical .ui-steps__item {
+    flex: none;
+    padding: 0 0 var(--ui-space-4) var(--ui-space-4);
+    border-top: 0;
+    border-left: 2px solid var(--ui-color-line-soft);
+  }
+
+  .ui-steps--vertical .ui-steps__item:last-child {
+    padding-bottom: 0;
+  }
+
+  .ui-steps--vertical .ui-steps__item.is-done {
+    border-left-color: var(--ui-color-line);
+  }
+
+  .ui-steps--vertical .ui-steps__item[aria-current="step"] {
+    border-left-color: var(--ui-color-accent);
+  }
+}

@@ -1,0 +1,183 @@
+/* 下拉菜单：原生 details 加一块浮起的面板。外框沿用卡片，条目用左侧短线表示悬停。 */
+
+@layer components {
+  .ui-menu {
+    position: relative;
+    display: inline-block;
+    font-family: var(--ui-font-sans);
+  }
+
+  .ui-menu__trigger {
+    list-style: none;
+  }
+
+  .ui-menu__trigger::-webkit-details-marker {
+    display: none;
+  }
+
+  .ui-menu__trigger::marker {
+    content: "";
+  }
+
+  .ui-menu__caret {
+    display: inline-block;
+    font: 500 9px/1 var(--ui-font-mono);
+    transition: transform var(--ui-duration-fast) var(--ui-ease);
+  }
+
+  .ui-menu[open] .ui-menu__caret {
+    transform: rotate(180deg);
+  }
+
+  .ui-menu.is-closing .ui-menu__caret {
+    transform: rotate(0);
+  }
+
+  .ui-menu__panel {
+    position: absolute;
+    top: calc(100% + var(--ui-space-2));
+    left: 0;
+    z-index: 20;
+    min-width: 188px;
+    padding: var(--ui-space-1) 0;
+    border-top: var(--ui-underline-width) solid var(--ui-color-line);
+    border-bottom: var(--ui-underline-width) solid var(--ui-color-line);
+    border-right: var(--ui-underline-width) solid var(--ui-color-card-side);
+    border-left: var(--ui-underline-width) solid var(--ui-color-card-side);
+    background: var(--ui-color-surface);
+    box-shadow: var(--ui-shadow-md);
+  }
+
+  /* 开合由 ui.js 加类：打开时让面板从模糊里滑下来，关闭时先模糊上移再收起。 */
+  .ui-menu.is-opening > .ui-menu__panel {
+    animation: ui-menu-in var(--ui-duration-slow) var(--ui-ease-out) both;
+    transform-origin: top left;
+  }
+
+  .ui-menu.is-opening > .ui-menu__panel > .ui-menu__item,
+  .ui-menu.is-opening > .ui-menu__panel > .ui-menu__label {
+    animation: ui-menu-item-in var(--ui-duration-base) var(--ui-ease-out) both;
+  }
+
+  .ui-menu.is-opening > .ui-menu__panel > :nth-child(2) {
+    animation-delay: 30ms;
+  }
+
+  .ui-menu.is-opening > .ui-menu__panel > :nth-child(3) {
+    animation-delay: 60ms;
+  }
+
+  .ui-menu.is-opening > .ui-menu__panel > :nth-child(4) {
+    animation-delay: 90ms;
+  }
+
+  .ui-menu.is-opening > .ui-menu__panel > :nth-child(n + 5) {
+    animation-delay: 120ms;
+  }
+
+  .ui-menu.is-closing > .ui-menu__panel {
+    animation: ui-menu-out var(--ui-duration-base) var(--ui-ease-in) both;
+    transform-origin: top left;
+    pointer-events: none;
+  }
+
+  .ui-menu--end.is-opening > .ui-menu__panel,
+  .ui-menu--end.is-closing > .ui-menu__panel {
+    transform-origin: top right;
+  }
+
+  @keyframes ui-menu-in {
+    from {
+      opacity: 0;
+      filter: blur(6px);
+      transform: translateY(-6px);
+    }
+  }
+
+  @keyframes ui-menu-out {
+    to {
+      opacity: 0;
+      filter: blur(6px);
+      transform: translateY(-6px);
+    }
+  }
+
+  @keyframes ui-menu-item-in {
+    from {
+      opacity: 0;
+      transform: translateX(-4px);
+    }
+  }
+
+  .ui-menu--end .ui-menu__panel {
+    right: 0;
+    left: auto;
+  }
+
+  .ui-menu__label {
+    padding: 6px 12px 4px;
+    color: var(--ui-color-text-faint);
+    font: 600 9px/1 var(--ui-font-mono);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+  }
+
+  .ui-menu__item {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-space-2);
+    width: 100%;
+    padding: 8px 12px;
+    border: 0;
+    border-left: 2px solid transparent;
+    border-radius: 0;
+    background: transparent;
+    color: var(--ui-color-text-muted);
+    font-family: var(--ui-font-sans);
+    font-size: var(--ui-text-sm);
+    font-weight: 500;
+    line-height: 1.4;
+    text-align: left;
+    cursor: pointer;
+    transition:
+      color var(--ui-duration-fast) var(--ui-ease),
+      border-color var(--ui-duration-fast) var(--ui-ease);
+  }
+
+  .ui-menu__item:hover {
+    border-left-color: var(--ui-color-accent);
+    color: var(--ui-color-text);
+  }
+
+  .ui-menu__item:focus-visible {
+    outline: 1px solid var(--ui-color-accent);
+    outline-offset: -2px;
+  }
+
+  .ui-menu__item--danger {
+    color: var(--ui-color-danger);
+  }
+
+  .ui-menu__item--danger:hover {
+    border-left-color: var(--ui-color-danger);
+    color: var(--ui-color-danger);
+  }
+
+  .ui-menu__item:disabled {
+    opacity: 0.32;
+    cursor: not-allowed;
+  }
+
+  .ui-menu__meta {
+    margin-left: auto;
+    color: var(--ui-color-text-faint);
+    font: 500 10px/1 var(--ui-font-mono);
+  }
+
+  .ui-menu__sep {
+    height: 1px;
+    margin: var(--ui-space-1) 0;
+    border: 0;
+    background: var(--ui-color-line-soft);
+  }
+}

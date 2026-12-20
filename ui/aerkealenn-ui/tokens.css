@@ -1,0 +1,214 @@
+/* ==========================================================================
+   AERKEALENN UI · 设计变量
+   --------------------------------------------------------------------------
+   黑白线稿 + 半透明毛玻璃 + 一个主题色。
+   - 黑是线，白是纸，控件是纸上的半透明层
+   - 主题色只出现在焦点、悬停和少量状态上
+   - 换主题色只改 --ui-color-accent，焦点线和悬停下划线会跟着走
+   - 所有变量统一加 --ui- 前缀，避免和宿主项目冲突
+   ========================================================================== */
+
+@layer tokens {
+  :root {
+    color-scheme: light;
+
+    /* 字体 ------------------------------------------------------------------ */
+    /* 正文阿里巴巴普惠体、标题 MiSans，均随项目内嵌；字体栈保留系统回退。 */
+    --ui-font-sans: "Alibaba PuHuiTi", "Alibaba PuHuiTi 3.0",
+      "Alibaba Sans", "MiSans", "PingFang SC", "Microsoft YaHei", sans-serif;
+    --ui-font-display: "MiSans", "Inter", "Alibaba PuHuiTi", "PingFang SC",
+      "Microsoft YaHei", sans-serif;
+    --ui-font-mono: "JetBrains Mono", "Cascadia Code", "SFMono-Regular",
+      Consolas, "Liberation Mono", monospace;
+
+    /* 字阶与行高 ------------------------------------------------------------ */
+    --ui-text-xs: 0.75rem;      /* 12 */
+    --ui-text-sm: 0.8125rem;    /* 13 */
+    --ui-text-md: 0.875rem;     /* 14 */
+    --ui-text-lg: 1rem;         /* 16 */
+    --ui-text-xl: 1.25rem;      /* 20 */
+    --ui-text-2xl: 1.625rem;    /* 26 */
+    --ui-text-3xl: 2.125rem;    /* 34 */
+    --ui-text-display: 2.75rem; /* 44 */
+
+    --ui-leading-tight: 1.15;
+    --ui-leading-snug: 1.4;
+    --ui-leading-normal: 1.65;
+    --ui-tracking-wide: 0.08em;
+
+    /* 间距 ------------------------------------------------------------------ */
+    --ui-space-1: 0.25rem;  /* 4 */
+    --ui-space-2: 0.5rem;   /* 8 */
+    --ui-space-3: 0.75rem;  /* 12 */
+    --ui-space-4: 1rem;     /* 16 */
+    --ui-space-5: 1.25rem;  /* 20 */
+    --ui-space-6: 1.5rem;   /* 24 */
+    --ui-space-8: 2rem;     /* 32 */
+    --ui-space-10: 2.5rem;  /* 40 */
+    --ui-space-12: 3rem;    /* 48 */
+    --ui-space-16: 4rem;    /* 64 */
+
+    /* 控件尺寸 -------------------------------------------------------------- */
+    --ui-control-sm: 1.875rem; /* 30 */
+    --ui-control-md: 2.25rem;  /* 36 */
+    --ui-control-lg: 2.75rem;  /* 44 */
+    --ui-content-max: 72rem;
+
+    /* 单行自动加宽的多行文本：起点宽度、拉宽上限和纵向展开上限 */
+    --ui-textarea-grow-min: 13rem;
+    --ui-textarea-grow-max: 40rem;
+    --ui-textarea-grow-max-height: 20rem;
+
+    /* 线宽：下划线与卡片边框共用 */
+    --ui-underline-width: 2px;
+    --ui-underline-width-strong: 3px;
+    --ui-table-divider-inset: 10px; /* 表格列分隔线上下留空 */
+
+    /* 圆角：默认几乎全是直角，只在必须的地方留一点 */
+    --ui-radius-xs: 1px;
+    --ui-radius-sm: 2px;
+    --ui-radius-md: 3px;
+    --ui-radius-lg: 4px;
+    --ui-radius-xl: 6px;
+    --ui-radius-full: 999px;
+
+    /* 动效 ------------------------------------------------------------------ */
+    --ui-duration-fast: 140ms;
+    --ui-duration-base: 200ms;
+    --ui-duration-slow: 280ms;
+    --ui-duration-slower: 440ms;
+    --ui-ease: cubic-bezier(0.2, 0.7, 0.3, 1);
+    --ui-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+    --ui-ease-in: cubic-bezier(0.4, 0, 1, 1);
+
+    /* 渐显 / 模糊渐隐：模糊半径和滑动距离只走这两档 */
+    --ui-motion-blur: 8px;
+    --ui-motion-shift: 12px;
+
+    /* 黑白（浅色） ---------------------------------------------------------- */
+    --ui-color-bg: #ffffff;
+
+    /* 控件表面：半透明白色毛玻璃；页面底色保持不透明。 */
+    --ui-glass-blur: 14px;
+    --ui-glass-saturate: 1.18;
+    --ui-color-surface: rgb(255 255 255 / 0.42);
+    --ui-color-surface-raised: rgb(255 255 255 / 0.58);
+    --ui-color-surface-sunken: rgb(255 255 255 / 0.24);
+
+    /* 输入框里那块“和背景相差很小”的半透明浅层 */
+    --ui-color-field: rgb(255 255 255 / 0.34);
+
+    --ui-color-text: #111111;
+    --ui-color-text-muted: #5f5f5f;
+    --ui-color-text-faint: #9a9a9a;
+
+    --ui-color-border: #e5e5e5;
+    --ui-color-border-strong: #cfcfcf;
+
+    /* 线：纯黑。焦点线和悬停下划线直接用主题色 */
+    --ui-color-line: #000000;
+    --ui-color-line-soft: #e8e8e8;
+    --ui-color-card-side: color-mix(in srgb, var(--ui-color-line) 16%, transparent);
+
+    /* 主题色：默认蓝。改这一个，焦点线、悬停下划线、选中态一起变 */
+    --ui-color-accent: #1569ff;
+    --ui-color-accent-hover: #0c4dd0;
+    --ui-color-accent-soft: #ecf3ff;
+    --ui-color-on-accent: #ffffff;
+
+    /* 主操作：在黑白的体系里，主操作就是更黑、更粗的那一笔 */
+    --ui-color-action: #111111;
+    --ui-color-action-hover: #333333;
+    --ui-color-on-action: #ffffff;
+
+    /* 状态：克制使用，只在线条、圆点和小字上出现 */
+    --ui-color-success: #1f6b46;
+    --ui-color-success-soft: #eaf3ee;
+    --ui-color-warning: #8a610f;
+    --ui-color-warning-soft: #f7f0df;
+    --ui-color-danger: #a32f2a;
+    --ui-color-danger-soft: #f7e8e6;
+    --ui-color-info: #1569ff;
+    --ui-color-info-soft: #ecf3ff;
+
+    /* 代码块 ---------------------------------------------------------------- */
+    --ui-color-code-bg: #0b0b0b;
+    --ui-color-code-text: #f7f7f7;
+
+    /* 轻提示：与控件相同的半透明毛玻璃表面 */
+    --ui-color-toast-bg: rgb(255 255 255 / 0.52);
+    --ui-color-toast-text: #111111;
+    --ui-color-toast-success: #7fc39d;
+    --ui-color-toast-warning: #e0b860;
+    --ui-color-toast-danger: #f09a8a;
+
+    /* 焦点、遮罩与阴影 ------------------------------------------------------ */
+    --ui-focus-ring: 0 0 0 2px
+      color-mix(in srgb, var(--ui-color-accent) 18%, transparent);
+    --ui-color-overlay: rgb(0 0 0 / 0.38);
+
+    --ui-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.04);
+    --ui-shadow-md: 0 8px 24px rgb(0 0 0 / 0.06);
+    --ui-shadow-lg: 0 24px 80px rgb(0 0 0 / 0.12);
+  }
+
+  /* 深色主题：白线、黑纸，主题色提亮一档 */
+  [data-ui-theme="dark"] {
+    color-scheme: dark;
+
+    --ui-color-bg: #0a0a0a;
+
+    /* 控件表面：半透明黑色毛玻璃；页面底色保持不透明。 */
+    --ui-glass-blur: 14px;
+    --ui-glass-saturate: 1.18;
+    --ui-color-surface: rgb(0 0 0 / 0.42);
+    --ui-color-surface-raised: rgb(0 0 0 / 0.58);
+    --ui-color-surface-sunken: rgb(0 0 0 / 0.24);
+    --ui-color-field: rgb(0 0 0 / 0.34);
+
+    --ui-color-text: #f2f2f2;
+    --ui-color-text-muted: #a6a6a6;
+    --ui-color-text-faint: #707070;
+
+    --ui-color-border: #262626;
+    --ui-color-border-strong: #3d3d3d;
+
+    --ui-color-line: #f2f2f2;
+    --ui-color-line-soft: #2c2c2c;
+
+    --ui-color-accent: #7aa2ff;
+    --ui-color-accent-hover: #a3bdff;
+    --ui-color-accent-soft: #151d30;
+    --ui-color-on-accent: #0a0a0a;
+
+    --ui-color-action: #f2f2f2;
+    --ui-color-action-hover: #d6d6d6;
+    --ui-color-on-action: #0a0a0a;
+
+    --ui-color-success: #7fc39d;
+    --ui-color-success-soft: #14251c;
+    --ui-color-warning: #d9b25f;
+    --ui-color-warning-soft: #2a2417;
+    --ui-color-danger: #e8877c;
+    --ui-color-danger-soft: #2c1a18;
+    --ui-color-info: #7aa2ff;
+    --ui-color-info-soft: #151d30;
+
+    --ui-color-code-bg: #000000;
+    --ui-color-code-text: #f2f2f2;
+
+    --ui-color-toast-bg: rgb(0 0 0 / 0.52);
+    --ui-color-toast-text: #f2f2f2;
+    --ui-color-toast-success: #1f6b46;
+    --ui-color-toast-warning: #8a610f;
+    --ui-color-toast-danger: #a32f2a;
+
+    --ui-focus-ring: 0 0 0 2px
+      color-mix(in srgb, var(--ui-color-accent) 22%, transparent);
+    --ui-color-overlay: rgb(0 0 0 / 0.64);
+
+    --ui-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.3);
+    --ui-shadow-md: 0 8px 24px rgb(0 0 0 / 0.4);
+    --ui-shadow-lg: 0 24px 80px rgb(0 0 0 / 0.55);
+  }
+}

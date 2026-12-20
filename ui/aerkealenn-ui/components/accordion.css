@@ -1,0 +1,111 @@
+/* 折叠面板：一项一条底线，标题右侧用加号收合，不用方框。 */
+
+@layer components {
+  .ui-accordion {
+    border-top: 1px solid var(--ui-color-line-soft);
+    font-family: var(--ui-font-sans);
+  }
+
+  .ui-accordion:last-child {
+    border-bottom: 1px solid var(--ui-color-line-soft);
+  }
+
+  .ui-accordion__trigger {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--ui-space-3);
+    padding: 12px 2px;
+    color: var(--ui-color-text);
+    font-size: var(--ui-text-sm);
+    font-weight: 600;
+    line-height: 1.4;
+    list-style: none;
+    cursor: pointer;
+    transition: color var(--ui-duration-fast) var(--ui-ease);
+  }
+
+  .ui-accordion__trigger::-webkit-details-marker {
+    display: none;
+  }
+
+  .ui-accordion__trigger::marker {
+    content: "";
+  }
+
+  .ui-accordion__trigger::after {
+    content: "+";
+    flex: none;
+    color: var(--ui-color-text-muted);
+    font: 500 14px/1 var(--ui-font-mono);
+    transition: transform var(--ui-duration-fast) var(--ui-ease);
+  }
+
+  .ui-accordion[open] > .ui-accordion__trigger::after {
+    transform: rotate(45deg);
+  }
+
+  .ui-accordion.is-closing > .ui-accordion__trigger::after {
+    transform: rotate(0);
+  }
+
+  .ui-accordion__trigger:hover {
+    color: var(--ui-color-accent);
+  }
+
+  .ui-accordion__trigger:focus-visible {
+    outline: 1px solid var(--ui-color-accent);
+    outline-offset: 2px;
+  }
+
+  .ui-accordion__panel {
+    padding: 0 2px 14px;
+    color: var(--ui-color-text-muted);
+    font-size: var(--ui-text-sm);
+    line-height: 1.6;
+  }
+
+  /* ui.js 先给面板量好高度，再让高度和模糊一起过渡；关闭时反向播完才收起。 */
+  .ui-accordion.is-opening > .ui-accordion__panel {
+    overflow: hidden;
+    animation: ui-accordion-in var(--ui-duration-slow) var(--ui-ease-out) both;
+  }
+
+  .ui-accordion.is-closing > .ui-accordion__panel {
+    overflow: hidden;
+    animation: ui-accordion-out var(--ui-duration-base) var(--ui-ease-in) both;
+    pointer-events: none;
+  }
+
+  @keyframes ui-accordion-in {
+    from {
+      max-height: 0;
+      opacity: 0;
+      filter: blur(6px);
+      transform: translateY(-4px);
+    }
+
+    to {
+      max-height: var(--ui-panel-height, 640px);
+      opacity: 1;
+      filter: blur(0);
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes ui-accordion-out {
+    from {
+      max-height: var(--ui-panel-height, 640px);
+      opacity: 1;
+      filter: blur(0);
+      transform: translateY(0);
+    }
+
+    to {
+      max-height: 0;
+      opacity: 0;
+      filter: blur(6px);
+      transform: translateY(-4px);
+    }
+  }
+}

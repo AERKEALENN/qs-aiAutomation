@@ -1,0 +1,80 @@
+/* 分页：一排数字和一条下划线，当前页是唯一加粗的那一格。 */
+
+@layer components {
+  .ui-pagination {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px;
+    font-family: var(--ui-font-sans);
+  }
+
+  .ui-pagination__item {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 30px;
+    height: 30px;
+    padding: 0 6px;
+    border: 0;
+    border-bottom: var(--ui-underline-width) solid transparent;
+    border-radius: 0;
+    background: transparent;
+    color: var(--ui-color-text-muted);
+    font-family: var(--ui-font-sans);
+    font-size: var(--ui-text-sm);
+    font-weight: 500;
+    line-height: 1;
+    cursor: pointer;
+    transition:
+      color var(--ui-duration-fast) var(--ui-ease),
+      border-color var(--ui-duration-fast) var(--ui-ease);
+  }
+
+  .ui-pagination__item:hover:not(:disabled) {
+    border-bottom-color: var(--ui-color-accent);
+    color: var(--ui-color-text);
+  }
+
+  .ui-pagination__item[aria-current="page"] {
+    border-bottom-color: var(--ui-color-line);
+    color: var(--ui-color-text);
+    font-weight: 600;
+  }
+
+  .ui-pagination__item[aria-current="page"]:hover {
+    border-bottom-color: var(--ui-color-accent);
+  }
+
+  .ui-pagination__item:focus-visible {
+    outline: 1px solid var(--ui-color-accent);
+    outline-offset: 2px;
+  }
+
+  .ui-pagination__item:disabled {
+    border-bottom-color: transparent;
+    opacity: 0.32;
+    cursor: not-allowed;
+  }
+
+  .ui-pagination__gap {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    height: 30px;
+    color: var(--ui-color-text-faint);
+    font: 500 10px/1 var(--ui-font-mono);
+  }
+
+  .ui-pagination--sm .ui-pagination__item {
+    min-width: 26px;
+    height: 26px;
+    font-size: var(--ui-text-xs);
+  }
+
+  .ui-pagination--sm .ui-pagination__gap {
+    min-width: 20px;
+    height: 26px;
+  }
+}

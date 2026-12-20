@@ -1,0 +1,71 @@
+/* 标签：文字压在一条下划线上，靠文字和线的颜色区分状态，不用方框。 */
+
+@layer components {
+  .ui-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 20px;
+    padding: 1px 2px 3px;
+    border: 0;
+    border-bottom: var(--ui-underline-width) solid var(--ui-color-line-soft);
+    border-radius: 0;
+    background: transparent;
+    color: var(--ui-color-text-muted);
+    font-family: var(--ui-font-sans);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.4;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+  }
+
+  .ui-badge--accent {
+    border-bottom-color: color-mix(
+      in srgb,
+      var(--ui-color-accent) 45%,
+      transparent
+    );
+    color: var(--ui-color-accent);
+  }
+
+  .ui-badge--success {
+    border-bottom-color: color-mix(
+      in srgb,
+      var(--ui-color-success) 45%,
+      transparent
+    );
+    color: var(--ui-color-success);
+  }
+
+  .ui-badge--warning {
+    border-bottom-color: color-mix(
+      in srgb,
+      var(--ui-color-warning) 45%,
+      transparent
+    );
+    color: var(--ui-color-warning);
+  }
+
+  .ui-badge--danger {
+    border-bottom-color: color-mix(
+      in srgb,
+      var(--ui-color-danger) 45%,
+      transparent
+    );
+    color: var(--ui-color-danger);
+  }
+
+  .ui-badge--outline {
+    border-bottom-color: var(--ui-color-border-strong);
+    color: var(--ui-color-text-muted);
+  }
+
+  .ui-badge--dot::before {
+    content: "";
+    width: 4px;
+    height: 4px;
+    border-radius: 0;
+    background: currentColor;
+  }
+}

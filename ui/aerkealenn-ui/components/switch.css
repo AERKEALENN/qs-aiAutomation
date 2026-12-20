@@ -1,0 +1,67 @@
+/* 开关：一条黑线，一枚贴着线滑动的方块。开的时候方块滑到右边、变成主题色，线始终是黑色。 */
+
+@layer components {
+  .ui-switch {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ui-space-2);
+    color: var(--ui-color-text);
+    font-family: var(--ui-font-sans);
+    font-size: var(--ui-text-md);
+    line-height: var(--ui-leading-snug);
+    cursor: pointer;
+  }
+
+  .ui-switch__input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .ui-switch__track {
+    position: relative;
+    flex: none;
+    width: 40px;
+    height: 22px;
+    border: 0;
+    border-bottom: var(--ui-underline-width) solid var(--ui-color-line);
+    border-radius: 0;
+    background: var(--ui-color-field);
+  }
+
+  .ui-switch__track::after {
+    content: "";
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    width: 14px;
+    height: 14px;
+    border-radius: 0;
+    background: var(--ui-color-action);
+    transition:
+      transform var(--ui-duration-base) var(--ui-ease),
+      background-color var(--ui-duration-base) var(--ui-ease);
+  }
+
+  .ui-switch__input:checked + .ui-switch__track::after {
+    transform: translateX(26px);
+    background: var(--ui-color-accent);
+  }
+
+  .ui-switch__input:focus-visible + .ui-switch__track {
+    outline: 1px solid var(--ui-color-accent);
+    outline-offset: 3px;
+  }
+
+  .ui-switch__input:focus-visible {
+    outline: none;
+  }
+
+  .ui-switch:has(.ui-switch__input:disabled) {
+    opacity: 0.32;
+    cursor: not-allowed;
+  }
+}

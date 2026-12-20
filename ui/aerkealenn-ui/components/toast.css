@@ -1,0 +1,82 @@
+/* 轻提示：一小块半透明毛玻璃，不打断操作，2—3 秒自动消失。 */
+
+@layer components {
+  .ui-toast-host {
+    position: fixed;
+    top: auto;
+    right: auto;
+    bottom: var(--ui-space-6);
+    left: 50%;
+    z-index: 1000;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--ui-space-2);
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    overflow: visible;
+    transform: translateX(-50%);
+    pointer-events: none;
+  }
+
+  /* 用 popover 把提示送进 top layer，打开对话框时也不会被遮住 */
+  .ui-toast-host[popover]:not(:popover-open) {
+    display: none;
+  }
+
+  .ui-toast {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-space-2);
+    max-width: min(92vw, 480px);
+    padding: var(--ui-space-2) var(--ui-space-4);
+    border: 1px solid var(--ui-color-line-soft);
+    border-radius: 0;
+    background: var(--ui-color-toast-bg);
+    color: var(--ui-color-toast-text);
+    box-shadow: var(--ui-shadow-md);
+    font-family: var(--ui-font-sans);
+    font-size: var(--ui-text-sm);
+    line-height: var(--ui-leading-snug);
+    animation: ui-toast-in var(--ui-duration-base) var(--ui-ease-out);
+  }
+
+  .ui-toast__mark {
+    flex: none;
+    width: 4px;
+    height: 4px;
+    border-radius: 0;
+    background: var(--ui-color-toast-success);
+  }
+
+  .ui-toast--danger .ui-toast__mark {
+    background: var(--ui-color-toast-danger);
+  }
+
+  .ui-toast--warning .ui-toast__mark {
+    background: var(--ui-color-toast-warning);
+  }
+
+  .ui-toast.is-leaving {
+    animation: ui-toast-out var(--ui-duration-base) var(--ui-ease-in)
+      forwards;
+  }
+
+  @keyframes ui-toast-in {
+    from {
+      opacity: 0;
+      filter: blur(4px);
+      transform: translateY(8px);
+    }
+  }
+
+  @keyframes ui-toast-out {
+    to {
+      opacity: 0;
+      filter: blur(4px);
+      transform: translateY(4px);
+    }
+  }
+}

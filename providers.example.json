@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "active": {
+    "provider": "deepseek",
+    "model": "deepseek-flash"
+  },
+  "runtime": {
+    "api_timeout": 15,
+    "wait_max": 10,
+    "max_steps": 25,
+    "img_quality": 88,
+    "history_img_mode": "recent2",
+    "history_img_max": 6,
+    "keep_think": false
+  },
+  "voice": {
+    "asr_provider": "deepseek",
+    "judge_provider": "deepseek",
+    "judge_model": "deepseek-flash"
+  },
+  "providers": [
+    {
+      "id": "deepseek",
+      "name": "DeepSeek 官方",
+      "api_base": "https://api.deepseek.com",
+      "api_key": "",
+      "models": [
+        {
+          "id": "deepseek-flash",
+          "name": "DeepSeek V4.1 Flash",
+          "model": "deepseek-flash",
+          "coord_norm": "pixel",
+          "call_style": "tools",
+          "img_scale": 1.0,
+          "max_tokens": 32768,
+          "reasoning_effort": "low",
+          "pass_reasoning": "auto"
+        }
+      ]
+    },
+    {
+      "id": "ui-tars-local",
+      "name": "UI-TARS 1.5（本地/自建）",
+      "api_base": "http://127.0.0.1:8000/v1",
+      "api_key": "EMPTY",
+      "models": [
+        {
+          "id": "ui-tars-1.5-7b",
+          "name": "UI-TARS 1.5 7B",
+          "model": "ui-tars-1.5-7b",
+          "coord_norm": "pixel",
+          "call_style": "text",
+          "img_scale": 1.0,
+          "max_tokens": 8192,
+          "pass_reasoning": "off"
+        }
+      ]
+    }
+  ]
+}

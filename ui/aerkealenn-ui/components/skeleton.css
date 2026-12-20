@@ -1,0 +1,61 @@
+/* 骨架屏：用几条浅灰的横线占住内容的位置，加载完再换成真内容。 */
+
+@layer components {
+  .ui-skeleton {
+    display: grid;
+    gap: var(--ui-space-2);
+    width: 100%;
+    font-family: var(--ui-font-sans);
+  }
+
+  .ui-skeleton__line {
+    display: block;
+    width: 100%;
+    height: 10px;
+    background: linear-gradient(
+      90deg,
+      var(--ui-color-surface-sunken) 20%,
+      var(--ui-color-field) 40%,
+      var(--ui-color-surface-sunken) 60%
+    );
+    background-size: 300% 100%;
+    animation: ui-skeleton-shimmer 1.4s ease-in-out infinite;
+  }
+
+  .ui-skeleton__line--title {
+    height: 18px;
+  }
+
+  .ui-skeleton__line--short {
+    width: 62%;
+  }
+
+  .ui-skeleton__line--tiny {
+    height: 8px;
+  }
+
+  .ui-skeleton--card {
+    padding: var(--ui-space-4) 0;
+    border-top: var(--ui-underline-width) solid var(--ui-color-line);
+    border-bottom: var(--ui-underline-width) solid var(--ui-color-line);
+    border-right: var(--ui-underline-width) solid var(--ui-color-card-side);
+    border-left: var(--ui-underline-width) solid var(--ui-color-card-side);
+  }
+
+  @keyframes ui-skeleton-shimmer {
+    from {
+      background-position: 100% 0;
+    }
+
+    to {
+      background-position: -100% 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ui-skeleton__line {
+      animation: none;
+      background: var(--ui-color-surface-sunken);
+    }
+  }
+}

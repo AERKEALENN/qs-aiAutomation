@@ -1,0 +1,147 @@
+/* ==========================================================================
+   AERKEALENN UI · 基础排版
+   --------------------------------------------------------------------------
+   可选层：宿主项目可以只引 tokens.css + 组件 CSS，不引这里。
+   这里只做“页面的默认值”，不碰组件内部结构。
+   ========================================================================== */
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--ui-color-bg);
+    color: var(--ui-color-text);
+    font-family: var(--ui-font-sans);
+    font-size: var(--ui-text-md);
+    line-height: var(--ui-leading-normal);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6,
+  p,
+  figure,
+  blockquote,
+  dl,
+  dd {
+    margin: 0;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    font-weight: 600;
+    line-height: var(--ui-leading-tight);
+  }
+
+  ul,
+  ol {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+    color: inherit;
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  a {
+    color: var(--ui-color-text);
+    text-decoration: underline;
+    text-decoration-thickness: var(--ui-underline-width);
+    text-underline-offset: 3px;
+    transition:
+      color var(--ui-duration-fast) var(--ui-ease),
+      text-decoration-color var(--ui-duration-fast) var(--ui-ease);
+  }
+
+  a:hover {
+    color: var(--ui-color-accent);
+    text-decoration-color: var(--ui-color-accent);
+  }
+
+  img,
+  svg {
+    display: block;
+    max-width: 100%;
+  }
+
+  code,
+  pre,
+  kbd,
+  samp {
+    font-family: var(--ui-font-mono);
+  }
+
+  [hidden] {
+    display: none !important;
+  }
+
+  :focus-visible {
+    outline: 1px solid var(--ui-color-accent);
+    outline-offset: 3px;
+  }
+
+  ::selection {
+    background: var(--ui-color-accent-soft);
+    color: var(--ui-color-text);
+  }
+
+  /* 控件统一使用半透明表面；不支持时自动回退为 Token 的纯色浅层。 */
+  .ui-button:not(.ui-button--ghost),
+  .ui-input,
+  .ui-textarea,
+  .ui-select__control,
+  .ui-choice__box,
+  .ui-switch__track,
+  .ui-avatar,
+  .ui-upload__box,
+  .ui-card,
+  .ui-table-wrap,
+  .ui-skeleton--card,
+  .ui-menu__panel,
+  .ui-dialog__surface,
+  .ui-toast {
+    -webkit-backdrop-filter: blur(var(--ui-glass-blur))
+      saturate(var(--ui-glass-saturate));
+    backdrop-filter: blur(var(--ui-glass-blur))
+      saturate(var(--ui-glass-saturate));
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}

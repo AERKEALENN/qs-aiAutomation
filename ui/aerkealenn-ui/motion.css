@@ -1,0 +1,227 @@
+/* 动效：把内容带进来，再把内容送走。
+   入场 = 渐显 + 轻微模糊 + 短距离滑动；离场反过来。
+   .ui-enter / .ui-exit 播放一次；.ui-reveal 由 ui.js 在滚动进入时触发。 */
+
+@layer components {
+  /* 一次性入场：默认从下方 12px 滑入 */
+  .ui-enter {
+    --ui-enter-x: 0px;
+    --ui-enter-y: var(--ui-motion-shift);
+    --ui-enter-blur: var(--ui-motion-blur);
+
+    animation: ui-enter var(--ui-duration-slower) var(--ui-ease-out) backwards;
+    animation-delay: var(--ui-motion-delay, 0ms);
+  }
+
+  .ui-enter--fade {
+    --ui-enter-x: 0px;
+    --ui-enter-y: 0px;
+  }
+
+  .ui-enter--left {
+    --ui-enter-x: calc(var(--ui-motion-shift) * -1);
+    --ui-enter-y: 0px;
+  }
+
+  .ui-enter--right {
+    --ui-enter-x: var(--ui-motion-shift);
+    --ui-enter-y: 0px;
+  }
+
+  .ui-enter--down {
+    --ui-enter-y: calc(var(--ui-motion-shift) * -1);
+  }
+
+  /* 一次性离场：模糊 + 轻微上移，结束后停在透明状态 */
+  .ui-exit {
+    --ui-exit-x: 0px;
+    --ui-exit-y: calc(var(--ui-motion-shift) * -0.5);
+
+    animation: ui-exit var(--ui-duration-base) var(--ui-ease-in) forwards;
+    animation-delay: var(--ui-motion-delay, 0ms);
+    pointer-events: none;
+  }
+
+  .ui-exit--fade {
+    --ui-exit-x: 0px;
+    --ui-exit-y: 0px;
+  }
+
+  .ui-exit--left {
+    --ui-exit-x: calc(var(--ui-motion-shift) * -1);
+    --ui-exit-y: 0px;
+  }
+
+  .ui-exit--right {
+    --ui-exit-x: var(--ui-motion-shift);
+    --ui-exit-y: 0px;
+  }
+
+  .ui-exit--down {
+    --ui-exit-y: var(--ui-motion-shift);
+  }
+
+  /* 滚动进入：JS 加 .ui-reveal，进入视口后再加 .is-visible */
+  .ui-reveal {
+    --ui-reveal-x: 0px;
+    --ui-reveal-y: var(--ui-motion-shift);
+
+    opacity: 0;
+    filter: blur(var(--ui-motion-blur));
+    transform: translate3d(var(--ui-reveal-x), var(--ui-reveal-y), 0);
+    transition:
+      opacity var(--ui-duration-slower) var(--ui-ease-out),
+      filter var(--ui-duration-slower) var(--ui-ease-out),
+      transform var(--ui-duration-slower) var(--ui-ease-out);
+    transition-delay: var(--ui-motion-delay, 0ms);
+  }
+
+  .ui-reveal.is-visible {
+    opacity: 1;
+    filter: none;
+    transform: translate3d(0, 0, 0);
+  }
+
+  .ui-reveal:not(.is-visible) {
+    pointer-events: none;
+  }
+
+  .ui-reveal--fade {
+    --ui-reveal-x: 0px;
+    --ui-reveal-y: 0px;
+  }
+
+  .ui-reveal--left {
+    --ui-reveal-x: calc(var(--ui-motion-shift) * -1);
+    --ui-reveal-y: 0px;
+  }
+
+  .ui-reveal--right {
+    --ui-reveal-x: var(--ui-motion-shift);
+    --ui-reveal-y: 0px;
+  }
+
+  .ui-reveal--down {
+    --ui-reveal-y: calc(var(--ui-motion-shift) * -1);
+  }
+
+  /* 错峰：给同一组 .ui-enter / .ui-reveal 依次加 70ms 延迟 */
+  .ui-stagger > :nth-child(2) {
+    --ui-motion-delay: 70ms;
+  }
+
+  .ui-stagger > :nth-child(3) {
+    --ui-motion-delay: 140ms;
+  }
+
+  .ui-stagger > :nth-child(4) {
+    --ui-motion-delay: 210ms;
+  }
+
+  .ui-stagger > :nth-child(5) {
+    --ui-motion-delay: 280ms;
+  }
+
+  .ui-stagger > :nth-child(6) {
+    --ui-motion-delay: 350ms;
+  }
+
+  .ui-stagger > :nth-child(7) {
+    --ui-motion-delay: 420ms;
+  }
+
+  .ui-stagger > :nth-child(n + 8) {
+    --ui-motion-delay: 490ms;
+  }
+
+  /* 循环演示：只在标本馆里用，真实页面不要长时间循环 */
+  .ui-loop {
+    animation: ui-motion-loop 4.4s var(--ui-ease) infinite;
+  }
+
+  @keyframes ui-enter {
+    from {
+      opacity: 0;
+      filter: blur(var(--ui-enter-blur));
+      transform: translate3d(var(--ui-enter-x), var(--ui-enter-y), 0);
+    }
+  }
+
+  @keyframes ui-exit {
+    to {
+      opacity: 0;
+      filter: blur(var(--ui-motion-blur));
+      transform: translate3d(var(--ui-exit-x), var(--ui-exit-y), 0);
+    }
+  }
+
+  @keyframes ui-motion-loop {
+    0%,
+    40% {
+      opacity: 1;
+      filter: blur(0);
+      transform: translate3d(0, 0, 0);
+    }
+
+    58%,
+    80% {
+      opacity: 0;
+      filter: blur(var(--ui-motion-blur));
+      transform: translate3d(0, -4px, 0);
+    }
+
+    92%,
+    100% {
+      opacity: 1;
+      filter: blur(0);
+      transform: translate3d(0, 0, 0);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ui-enter,
+    .ui-exit,
+    .ui-loop {
+      animation: none;
+      animation-delay: 0ms;
+    }
+
+    .ui-stagger > * {
+      --ui-motion-delay: 0ms;
+    }
+
+    .ui-enter {
+      opacity: 1;
+      filter: none;
+      transform: none;
+    }
+
+    .ui-exit {
+      opacity: 0;
+      filter: none;
+      transform: none;
+    }
+
+    .ui-loop {
+      opacity: 1;
+      filter: none;
+      transform: none;
+    }
+
+    .ui-reveal,
+    .ui-reveal.is-visible {
+      opacity: 1;
+      filter: none;
+      transform: none;
+      transition: none;
+      pointer-events: auto;
+    }
+
+    .ui-alert,
+    .ui-table tbody tr,
+    .ui-steps__item,
+    .ui-progress__bar {
+      animation: none;
+    }
+  }
+}

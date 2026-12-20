@@ -1,0 +1,116 @@
+/* 加载：一条线段在隐形的方形里旋转。
+   线段长度由方形裁切产生：45° 是方形对角线，转到 0° / 90° 变成边长。
+   每转 90° 停一下，再进入下一段。 */
+
+@layer components {
+  .ui-spinner {
+    --ui-spinner-size: 14px;
+    --ui-spinner-line: var(--ui-underline-width);
+    --ui-spinner-color: var(--ui-color-line);
+    --ui-spinner-duration: 2.8s;
+
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ui-space-2);
+    color: var(--ui-color-text-muted);
+    font-family: var(--ui-font-sans);
+    font-size: var(--ui-text-xs);
+    line-height: 1.4;
+  }
+
+  .ui-spinner__frame {
+    position: relative;
+    display: block;
+    flex: none;
+    width: var(--ui-spinner-size);
+    height: var(--ui-spinner-size);
+    overflow: hidden;
+  }
+
+  .ui-spinner__frame::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: -20.7107%;
+    width: 141.4214%;
+    height: var(--ui-spinner-line);
+    margin-top: calc(var(--ui-spinner-line) / -2);
+    background: var(--ui-spinner-color);
+    transform: rotate(45deg);
+    transform-origin: 50% 50%;
+    animation: ui-spinner-turn var(--ui-spinner-duration) infinite;
+  }
+
+  .ui-spinner--sm {
+    --ui-spinner-size: 10px;
+    --ui-spinner-line: 1px;
+  }
+
+  .ui-spinner--lg {
+    --ui-spinner-size: 20px;
+  }
+
+  .ui-spinner--block {
+    display: flex;
+    justify-content: center;
+    width: 100%;
+    padding: var(--ui-space-4) 0;
+  }
+
+  .ui-spinner--accent {
+    --ui-spinner-color: var(--ui-color-accent);
+    color: var(--ui-color-accent);
+  }
+
+  @keyframes ui-spinner-turn {
+    0% {
+      transform: rotate(45deg);
+      animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1);
+    }
+
+    17.857% {
+      transform: rotate(135deg);
+      animation-timing-function: linear;
+    }
+
+    25% {
+      transform: rotate(135deg);
+      animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1);
+    }
+
+    42.857% {
+      transform: rotate(225deg);
+      animation-timing-function: linear;
+    }
+
+    50% {
+      transform: rotate(225deg);
+      animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1);
+    }
+
+    67.857% {
+      transform: rotate(315deg);
+      animation-timing-function: linear;
+    }
+
+    75% {
+      transform: rotate(315deg);
+      animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1);
+    }
+
+    92.857% {
+      transform: rotate(405deg);
+      animation-timing-function: linear;
+    }
+
+    100% {
+      transform: rotate(405deg);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ui-spinner__frame::before {
+      animation: none;
+    }
+  }
+}

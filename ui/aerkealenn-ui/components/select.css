@@ -1,0 +1,67 @@
+/* 选择器：与输入框同一条线、同一块半透明毛玻璃。 */
+
+@layer components {
+  .ui-select {
+    position: relative;
+    display: block;
+  }
+
+  .ui-select::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    right: 13px;
+    width: 6px;
+    height: 6px;
+    border-right: 1px solid var(--ui-color-text);
+    border-bottom: 1px solid var(--ui-color-text);
+    transform: translateY(-70%) rotate(45deg);
+    pointer-events: none;
+    transition: border-color var(--ui-duration-fast) var(--ui-ease);
+  }
+
+  .ui-select__control {
+    appearance: none;
+    width: 100%;
+    height: var(--ui-control-md);
+    padding: 0 34px 0 var(--ui-space-3);
+    border: 0;
+    border-bottom: var(--ui-underline-width) solid var(--ui-color-line);
+    border-radius: 0;
+    background: var(--ui-color-field);
+    color: var(--ui-color-text);
+    font-family: var(--ui-font-sans);
+    font-size: var(--ui-text-md);
+    line-height: 1;
+    cursor: pointer;
+    transition:
+      border-color var(--ui-duration-fast) var(--ui-ease),
+      color var(--ui-duration-fast) var(--ui-ease);
+  }
+
+  .ui-select__control:hover:not(:disabled):not(:focus) {
+    border-bottom-color: var(--ui-color-line);
+  }
+
+  .ui-select__control:focus {
+    outline: none;
+    border-bottom-color: var(--ui-color-accent);
+    background: var(--ui-color-field);
+    box-shadow: none;
+  }
+
+  .ui-select:has(.ui-select__control:focus)::after {
+    border-color: var(--ui-color-accent);
+  }
+
+  .ui-select__control:disabled {
+    border-bottom-color: var(--ui-color-border-strong);
+    background: var(--ui-color-surface-sunken);
+    color: var(--ui-color-text-faint);
+    cursor: not-allowed;
+  }
+
+  .ui-select:has(.ui-select__control:disabled)::after {
+    opacity: 0.4;
+  }
+}

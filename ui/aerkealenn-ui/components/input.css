@@ -1,0 +1,127 @@
+/* 输入框与多行文本：一块半透明毛玻璃，压一条纯黑的线。
+   焦点只让线变成主题色，玻璃表面保持不变。 */
+
+@layer components {
+  .ui-field {
+    display: grid;
+    gap: var(--ui-space-2);
+    font-family: var(--ui-font-sans);
+  }
+
+  .ui-field__label {
+    font-size: var(--ui-text-xs);
+    font-weight: 600;
+    line-height: var(--ui-leading-snug);
+    letter-spacing: 0.02em;
+    color: var(--ui-color-text);
+  }
+
+  .ui-field__hint {
+    font-size: var(--ui-text-xs);
+    line-height: var(--ui-leading-snug);
+    color: var(--ui-color-text-muted);
+  }
+
+  .ui-field__error {
+    font-size: var(--ui-text-xs);
+    line-height: var(--ui-leading-snug);
+    color: var(--ui-color-danger);
+  }
+
+  .ui-input,
+  .ui-textarea {
+    width: 100%;
+    border: 0;
+    border-bottom: var(--ui-underline-width) solid var(--ui-color-line);
+    border-radius: 0;
+    background: var(--ui-color-field);
+    color: var(--ui-color-text);
+    font-family: var(--ui-font-sans);
+    font-size: var(--ui-text-md);
+    line-height: var(--ui-leading-snug);
+    caret-color: var(--ui-color-accent);
+    transition:
+      border-color var(--ui-duration-fast) var(--ui-ease),
+      color var(--ui-duration-fast) var(--ui-ease);
+  }
+
+  .ui-input {
+    height: var(--ui-control-md);
+    padding: 0 var(--ui-space-3);
+  }
+
+  .ui-textarea {
+    min-height: 6rem;
+    padding: var(--ui-space-2) var(--ui-space-3);
+    resize: vertical;
+  }
+
+  /* 单行起步、随内容向两边扩展。宽度和高度由 ui.js 量出来写进 style，
+     CSS 只负责起点、上下限和到上限后的滚动。 */
+  .ui-textarea--widen {
+    display: block;
+    width: min(100%, var(--ui-textarea-grow-min));
+    min-width: min(100%, var(--ui-textarea-grow-min));
+    max-width: min(100%, var(--ui-textarea-grow-max));
+    height: auto;
+    min-height: calc(var(--ui-control-md) + var(--ui-space-1));
+    max-height: var(--ui-textarea-grow-max-height, 20rem);
+    padding: var(--ui-space-2) var(--ui-space-3) var(--ui-space-1);
+    overflow-x: auto;
+    overflow-y: auto;
+    resize: none;
+    white-space: pre;
+    scrollbar-width: thin;
+    scrollbar-color: var(--ui-color-border-strong) transparent;
+  }
+
+  .ui-field > .ui-textarea--widen {
+    justify-self: start;
+  }
+
+  .ui-textarea--widen::-webkit-scrollbar {
+    width: 4px;
+    height: 4px;
+  }
+
+  .ui-textarea--widen::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .ui-textarea--widen::-webkit-scrollbar-thumb {
+    background: var(--ui-color-border-strong);
+  }
+
+  .ui-input::placeholder,
+  .ui-textarea::placeholder {
+    color: var(--ui-color-text-faint);
+    opacity: 1;
+  }
+
+  .ui-input:focus,
+  .ui-textarea:focus {
+    outline: none;
+    border-bottom-color: var(--ui-color-accent);
+    background: var(--ui-color-field);
+    box-shadow: none;
+  }
+
+  .ui-input[aria-invalid="true"],
+  .ui-textarea[aria-invalid="true"] {
+    border-bottom-color: var(--ui-color-danger);
+  }
+
+  .ui-input[aria-invalid="true"]:focus,
+  .ui-textarea[aria-invalid="true"]:focus {
+    border-bottom-color: var(--ui-color-danger);
+    box-shadow: none;
+  }
+
+  .ui-input:disabled,
+  .ui-textarea:disabled {
+    border-bottom-color: var(--ui-color-border-strong);
+    background: var(--ui-color-surface-sunken);
+    color: var(--ui-color-text-faint);
+    cursor: not-allowed;
+  }
+}

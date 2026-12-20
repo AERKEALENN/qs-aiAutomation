@@ -1,0 +1,74 @@
+/* 头像：一块半透明层加一条底线，用首字或图片占位。 */
+
+@layer components {
+  .ui-avatar {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 32px;
+    height: 32px;
+    border-bottom: var(--ui-underline-width) solid var(--ui-color-line);
+    border-radius: 0;
+    background: var(--ui-color-field);
+    color: var(--ui-color-text);
+    font-family: var(--ui-font-display);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1;
+    overflow: hidden;
+    transition:
+      border-color var(--ui-duration-fast) var(--ui-ease),
+      color var(--ui-duration-fast) var(--ui-ease),
+      background-color var(--ui-duration-fast) var(--ui-ease);
+  }
+
+  .ui-avatar--sm {
+    width: 24px;
+    height: 24px;
+    border-bottom-width: 1px;
+    font-size: 10px;
+  }
+
+  .ui-avatar--lg {
+    width: 40px;
+    height: 40px;
+    font-size: 14px;
+  }
+
+  .ui-avatar--accent {
+    border-bottom-color: var(--ui-color-accent);
+    color: var(--ui-color-accent);
+  }
+
+  .ui-avatar--muted {
+    border-bottom-color: var(--ui-color-border-strong);
+    color: var(--ui-color-text-muted);
+  }
+
+  .ui-avatar__image {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .ui-avatar-wrap {
+    position: relative;
+    display: inline-flex;
+  }
+
+  .ui-avatar__status {
+    position: absolute;
+    right: -2px;
+    bottom: 0;
+    width: 7px;
+    height: 7px;
+    border: 1px solid var(--ui-color-surface);
+    border-radius: 0;
+    background: var(--ui-color-success);
+    transition: background-color var(--ui-duration-base) var(--ui-ease);
+  }
+
+  .ui-avatar__status--offline {
+    background: var(--ui-color-text-faint);
+  }
+}

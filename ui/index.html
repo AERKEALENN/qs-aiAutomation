@@ -1,0 +1,492 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>QSai 桌面自动化</title>
+    <script>
+      /* 深浅跟随系统：在首屏 CSS 应用前先设置主题，避免闪烁 */
+      (function () {
+        var mq = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)");
+        if (mq && mq.matches) {
+          document.documentElement.setAttribute("data-ui-theme", "dark");
+        }
+      })();
+    </script>
+    <link rel="stylesheet" href="aerkealenn-ui/ui.core.css" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body data-dock-side="right">
+    <!-- 顶栏自动收起后只保留屏幕顶端的 2px 蓝色细线；鼠标移到这条蓝色细线上时自动展开顶栏。 -->
+    <div id="hudTopLine" class="hud-top-line" data-hit aria-hidden="true"></div>
+
+    <!-- 极简 HUD：屏幕上方居中只留一个状态点与几个图标按钮；任务 / 运行 / 设置都收进顶栏下方的二级窗口。
+         图标取自开源图标库 Lucide（ISC 协议）的线性图标，就地内联以便离线使用。
+         窗口默认始终置顶且无任务栏图标，因此不再提供置顶开关。 -->
+    <header id="zoneTop" class="hud-zone zone-top" aria-label="主控制栏">
+      <div class="top-side top-side--left">
+        <button id="btnTask" class="ui-button ui-button--ghost top-icon-btn" type="button" data-hit title="任务窗口：输入指令、截图分析（Ctrl+Enter 启动）" aria-label="打开任务窗口">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+            <path d="M12 20h9" />
+            <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+          </svg>
+        </button>
+        <button id="btnRun" class="ui-button ui-button--ghost top-icon-btn" type="button" data-hit title="运行窗口：遥测、分析结果、最新截图、日志" aria-label="打开运行窗口">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+            <path d="M3 3v18h18" />
+            <path d="m19 9-5 5-4-4-3 3" />
+          </svg>
+        </button>
+        <button id="btnStart" class="ui-button ui-button--primary top-icon-btn" type="button" data-hit title="开始执行（Ctrl+Enter）" aria-label="开始执行">
+          <svg class="start-play-icon" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="none" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" /></svg>
+          <svg class="start-run-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56" /></svg>
+        </button>
+        <button id="btnPause" class="ui-button ui-button--ghost top-icon-btn" type="button" data-hit disabled title="暂停任务" aria-label="暂停任务">
+          <svg class="pause-icon" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="none" aria-hidden="true"><rect x="6" y="4.5" width="4" height="15" /><rect x="14" y="4.5" width="4" height="15" /></svg>
+          <svg class="resume-icon" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="none" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" /></svg>
+        </button>
+        <span id="topStep" class="top-step hidden">STEP 00</span>
+      </div>
+      <span id="stateBadge" class="status-dot" data-state="idle" title="空闲" aria-label="空闲"></span>
+      <div class="top-side top-side--right">
+        <button id="btnStop" class="ui-button ui-button--danger top-icon-btn" type="button" data-hit disabled title="强制停止（全局 Ctrl+C 同样生效）" aria-label="强制停止">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="none" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" /></svg>
+        </button>
+        <button id="btnVoice" class="ui-button ui-button--ghost top-icon-btn" type="button" data-hit title="语音实时操作：已关闭（先在“设置 → 语音模式”配置，再点击开启）" aria-label="开启语音实时操作" aria-pressed="false">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+            <path d="M12 19v3" />
+          </svg>
+        </button>
+        <button id="btnSettings" class="ui-button ui-button--ghost top-icon-btn" type="button" data-hit title="设置：提供商、模型、语音模式、全局运行参数" aria-label="打开设置">
+          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+            <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+        </button>
+        <button id="btnClose" class="ui-button ui-button--ghost top-icon-btn" type="button" data-hit title="关闭程序" aria-label="关闭程序">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" aria-hidden="true">
+            <path d="M18 6 6 18" />
+            <path d="m6 6 12 12" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- 启动倒计时：仅在开始按钮正下方显示一个很小的窗口，3、2、1 数字占满窗口 -->
+    <div id="countdownBox" class="hud-zone countdown-zone hidden" data-hit role="timer" aria-live="assertive" aria-atomic="true" aria-label="启动倒计时">
+      <span id="countdownNum" class="countdown-num">3</span>
+    </div>
+
+    <!-- 启动确认小窗：非模态，打开时顶栏开始按钮仍可直接再次点击启动 -->
+    <section id="startConfirmBox" class="hud-zone start-confirm-zone hidden" data-hit role="dialog" aria-modal="false" aria-labelledby="startConfirmTitle">
+      <div class="start-confirm-head">
+        <strong id="startConfirmTitle" class="start-confirm-title">是否确认启动？</strong>
+        <button id="btnCancelStart" class="start-confirm-close" type="button" aria-label="取消启动" title="取消启动">×</button>
+      </div>
+      <p id="startConfirmTask" class="start-confirm-task"></p>
+      <p class="start-confirm-hint">再次点击开始按钮（3、2、1 倒计时）</p>
+    </section>
+
+    <!-- 暂停提示：手动暂停显示继续方式；用户移动鼠标自动暂停后显示等待/3、2、1 自动继续倒计时 -->
+    <section id="pauseBox" class="hud-zone pause-zone hidden" data-hit role="status" aria-live="polite">
+      <div class="pause-info">
+        <strong id="pauseTitle" class="pause-title">已暂停</strong>
+        <span id="pauseSub" class="pause-sub"></span>
+      </div>
+      <span id="pauseCount" class="pause-count hidden">3</span>
+    </section>
+
+    <!-- 语音实时操作字幕条：展开时显示听写/判定/插入结果；不接收鼠标、点击穿透 -->
+    <section id="voicePanel" class="hud-zone voice-panel hidden" aria-live="polite" aria-label="语音实时操作">
+      <div class="voice-head">
+        <span class="voice-dot" aria-hidden="true"></span>
+        <span id="voiceStatus" class="voice-status">语音监听中</span>
+        <span id="voiceHint" class="voice-hint"></span>
+      </div>
+      <p id="voiceText" class="voice-text"></p>
+      <p id="voiceDetail" class="voice-detail"></p>
+    </section>
+
+    <!-- 二级窗口：任务（输入指令、示例、截图分析） -->
+    <dialog id="taskModal" class="ui-dialog hud-dialog" data-hit aria-label="任务窗口">
+      <div class="ui-dialog__surface panel-surface">
+        <div class="ui-dialog__head">
+          <div>
+            <h3 class="ui-dialog__title">任务</h3>
+            <p class="ui-dialog__desc">输入指令并启动自动化，或截图分析当前界面。已有任务时点击开始会先弹出小确认窗，再次点击开始并在 3、2、1 倒计时后启动。快捷键 Ctrl+Enter。</p>
+          </div>
+          <button id="btnCloseTask" class="ui-dialog__close" type="button" aria-label="关闭">×</button>
+        </div>
+        <div class="ui-dialog__body panel-body" id="zoneLeft">
+      <div id="configError" class="ui-alert ui-alert--danger hidden" role="alert">
+        <span class="ui-alert__icon" aria-hidden="true">!</span>
+        <div class="ui-alert__content">
+          <strong class="ui-alert__title">配置需要处理</strong>
+          <p id="configErrorText" class="ui-alert__text"></p>
+        </div>
+      </div>
+
+      <label class="ui-field">
+        <span class="ui-field__label">自然语言指令</span>
+        <textarea
+          id="instruction"
+          class="ui-textarea task-input"
+          rows="4"
+          placeholder="例如：打开记事本并输入 hello world"
+          spellcheck="false"
+        ></textarea>
+        <span class="ui-field__hint">Ctrl+Enter 启动 · 全局 Ctrl+C 立即停止</span>
+      </label>
+      <div class="examples" id="examples">
+        <button class="ui-button ui-button--ghost ui-button--sm example" type="button" data-text="在桌面新建文本文档并输入 hello world">新建文本文档</button>
+        <button class="ui-button ui-button--ghost ui-button--sm example" type="button" data-text="打开记事本并输入 hello">记事本输入</button>
+        <button class="ui-button ui-button--ghost ui-button--sm example" type="button" data-text="打开计算器">打开计算器</button>
+        <button class="ui-button ui-button--ghost ui-button--sm example" type="button" data-text="打开浏览器搜索 Rust Tauri">浏览器搜索</button>
+      </div>
+
+      <div class="divider" aria-hidden="true"></div>
+
+      <div class="sub-head">
+        <h3 class="subsection-title">界面分析 / 截图</h3>
+        <span class="mod-rule" aria-hidden="true"></span>
+        <span class="zone-tag">SNAP</span>
+      </div>
+      <label class="ui-field">
+        <span class="ui-field__label">分析问题</span>
+        <input
+          id="question"
+          class="ui-input"
+          type="text"
+          placeholder="留空则详细分析界面布局与可交互元素"
+          spellcheck="false"
+        />
+      </label>
+      <div class="actions">
+        <button id="btnAnalyze" class="ui-button ui-button--sm" type="button">截图并分析</button>
+        <button id="btnShot" class="ui-button ui-button--ghost ui-button--sm" type="button">仅截图</button>
+      </div>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- 二级窗口：运行（概览 / 日志） -->
+    <dialog id="runModal" class="ui-dialog hud-dialog" data-hit aria-label="运行窗口">
+      <div class="ui-dialog__surface panel-surface">
+        <div class="ui-dialog__head">
+          <div>
+            <h3 class="ui-dialog__title">运行</h3>
+            <p class="ui-dialog__desc">任务遥测、分析结果、最新截图与日志。</p>
+          </div>
+          <button id="btnCloseRun" class="ui-dialog__close" type="button" aria-label="关闭">×</button>
+        </div>
+        <div class="ui-dialog__body panel-body" id="zoneRight">
+      <div class="zone-tabs" role="tablist" aria-label="运行视图">
+        <button id="tabOverview" class="zone-tab" type="button" role="tab" aria-selected="true" aria-controls="panelOverview">概览</button>
+        <button id="tabLog" class="zone-tab" type="button" role="tab" aria-selected="false" aria-controls="panelLog">日志</button>
+      </div>
+
+      <div id="panelOverview" class="zone-panel overview-panel" role="tabpanel" aria-labelledby="tabOverview">
+        <div class="stats-grid">
+          <div class="stat"><span class="stat-label">动作步骤</span><strong id="statSteps">0</strong></div>
+          <div class="stat"><span class="stat-label">API 调用</span><strong id="statApi">0</strong></div>
+          <div class="stat"><span class="stat-label">Tokens</span><strong id="statTokens">0</strong></div>
+          <div class="stat"><span class="stat-label">用时</span><strong id="statElapsed">0.0s</strong></div>
+        </div>
+
+        <div id="resultBox" class="ui-alert ui-alert--info hidden" role="status">
+          <span class="ui-alert__icon" aria-hidden="true">i</span>
+          <div class="ui-alert__content">
+            <strong class="ui-alert__title">分析结果</strong>
+            <div id="resultText" class="result-text"></div>
+          </div>
+        </div>
+
+        <article class="ui-card preview-card">
+          <div class="ui-card__header card-head">
+            <div class="card-title-row">
+              <h3 class="ui-card__title">最新截图</h3>
+              <span id="previewLabel" class="card-sub"></span>
+            </div>
+            <span id="previewPath" class="path" title=""></span>
+          </div>
+          <div class="ui-card__body preview-card-body">
+            <div class="preview-body" id="previewBody">
+              <div id="previewEmpty" class="ui-empty ui-empty--compact">
+                <span class="ui-empty__mark" aria-hidden="true">□</span>
+                <p class="ui-empty__title">暂无截图</p>
+                <p class="ui-empty__text">点击“仅截图”或运行任务后在这里预览最新画面。</p>
+              </div>
+              <img id="previewImg" class="hidden" alt="最新截图" />
+            </div>
+          </div>
+        </article>
+      </div>
+
+      <div id="panelLog" class="zone-panel log-panel" role="tabpanel" aria-labelledby="tabLog" hidden>
+        <div class="log-tools">
+          <span id="logPath" class="path" title=""></span>
+          <button id="btnClearLog" class="ui-button ui-button--ghost ui-button--sm" type="button">清空</button>
+        </div>
+        <div id="log" class="log-body"></div>
+      </div>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- 任务执行视图：右下角紧凑卡片，只显示当前步骤的决策片段与正在执行的工具 -->
+    <section id="execView" class="hud-zone exec-zone hidden" data-hit aria-label="当前决策">
+      <header class="exec-head">
+        <span id="execStepNo" class="exec-step-no">STEP 00</span>
+        <span id="execStatus" class="exec-status">准备中</span>
+      </header>
+      <div class="exec-body">
+        <p id="execThink" class="exec-think is-placeholder">等待模型输出当前决策…</p>
+        <div id="execTool" class="exec-tool hidden">
+          <div class="exec-tool-line">
+            <span id="execToolName" class="exec-tool-name"></span>
+            <span id="execToolStatus" class="exec-tool-status"></span>
+          </div>
+          <code id="execToolArgs" class="exec-tool-args hidden"></code>
+          <div id="execToolResult" class="exec-tool-result hidden"></div>
+        </div>
+        <div id="execError" class="exec-error hidden"></div>
+      </div>
+    </section>
+
+    <!-- 设置对话框：全部配置都在这里打开，而不是常驻在主界面 -->
+    <dialog id="providerModal" class="ui-dialog ui-dialog--wide hud-dialog" data-hit aria-label="设置">
+      <div class="ui-dialog__surface">
+        <div class="ui-dialog__head">
+          <div>
+            <h3 class="ui-dialog__title">设置</h3>
+            <p class="ui-dialog__desc">全部配置都在图形界面完成，保存到本机 providers.json；API 密钥不回显、不写入日志。</p>
+          </div>
+          <button id="btnCloseModal" class="ui-dialog__close" type="button" aria-label="关闭">×</button>
+        </div>
+        <div class="ui-dialog__body">
+          <div class="ui-tabs" data-tabs>
+            <div class="ui-tabs__list" role="tablist" aria-label="设置分类">
+              <button class="ui-tabs__tab" type="button" role="tab" aria-selected="true">模型与提供商</button>
+              <button class="ui-tabs__tab" type="button" role="tab" aria-selected="false">全局运行设置</button>
+              <button class="ui-tabs__tab" type="button" role="tab" aria-selected="false">语音模式</button>
+            </div>
+
+            <div class="ui-tabs__panel" role="tabpanel">
+              <section class="settings-current">
+                <div class="settings-section-head">
+                  <span class="form-subtitle">当前使用模型</span>
+                  <button id="btnReload" class="ui-button ui-button--ghost ui-button--sm" type="button" title="重新从 providers.json 读取配置">重载</button>
+                </div>
+                <div class="selector-grid">
+                  <label class="ui-field">
+                    <span class="ui-field__label">提供商</span>
+                    <span class="ui-select">
+                      <select id="providerSelect" class="ui-select__control"></select>
+                    </span>
+                  </label>
+                  <label class="ui-field">
+                    <span class="ui-field__label">模型</span>
+                    <span class="ui-select">
+                      <select id="modelSelect" class="ui-select__control"></select>
+                    </span>
+                  </label>
+                </div>
+                <div id="providerHint" class="provider-hint"></div>
+              </section>
+
+              <div class="divider" aria-hidden="true"></div>
+
+              <div id="providerListError" class="ui-alert ui-alert--danger hidden" role="alert">
+                <span class="ui-alert__icon" aria-hidden="true">!</span>
+                <div class="ui-alert__content">
+                  <strong class="ui-alert__title">配置提示</strong>
+                  <p id="providerListErrorText" class="ui-alert__text"></p>
+                </div>
+              </div>
+
+              <div class="provider-list-header">
+                <span class="form-subtitle">已配置提供商</span>
+                <button id="btnAddProvider" class="ui-button ui-button--sm" type="button">＋ 新增提供商</button>
+              </div>
+              <div id="providerList" class="provider-list"></div>
+
+              <div id="providerFormWrap" class="provider-form-wrap hidden">
+                <h4 class="form-title" id="providerFormTitle">新增提供商</h4>
+                <div id="providerFormError" class="ui-alert ui-alert--danger hidden" role="alert">
+                  <span class="ui-alert__icon" aria-hidden="true">!</span>
+                  <div class="ui-alert__content">
+                    <strong class="ui-alert__title">无法保存</strong>
+                    <p id="providerFormErrorText" class="ui-alert__text"></p>
+                  </div>
+                </div>
+                <div class="form-grid">
+                  <label class="ui-field" id="presetField">
+                    <span class="ui-field__label">从预设填充</span>
+                    <span class="ui-select">
+                      <select id="presetSelect" class="ui-select__control"></select>
+                    </span>
+                    <span class="ui-field__hint">选择预设会覆盖下方内容，可继续修改。</span>
+                  </label>
+                  <label class="ui-field">
+                    <span class="ui-field__label">显示名称</span>
+                    <input id="pfName" class="ui-input" type="text" placeholder="例如：DeepSeek 官方" spellcheck="false" />
+                  </label>
+                  <label class="ui-field wide">
+                    <span class="ui-field__label">API Base</span>
+                    <input id="pfBase" class="ui-input" type="text" placeholder="https://api.deepseek.com" spellcheck="false" />
+                  </label>
+                  <label class="ui-field wide">
+                    <span class="ui-field__label">API 密钥</span>
+                    <input id="pfKey" class="ui-input" type="password" autocomplete="off" placeholder="sk-... 或 EMPTY" />
+                    <span id="pfKeyHint" class="ui-field__hint">只保存在本机 providers.json，界面和日志不会显示。</span>
+                  </label>
+                </div>
+                <label class="ui-choice" id="pfClearKeyWrap">
+                  <input id="pfClearKey" class="ui-choice__input" type="checkbox" />
+                  <span class="ui-choice__box"></span>
+                  <span class="ui-choice__text">清除已保存的 API 密钥</span>
+                </label>
+
+                <div class="models-header">
+                  <span class="form-subtitle">模型列表</span>
+                  <div class="models-header-actions">
+                    <button id="btnFetchModels" class="ui-button ui-button--ghost ui-button--sm" type="button" title="调用 API Base 的 /models 接口获取可用模型并选择添加">获取模型</button>
+                    <button id="btnAddModel" class="ui-button ui-button--ghost ui-button--sm" type="button">＋ 添加模型</button>
+                  </div>
+                </div>
+                <div id="fetchedModelsWrap" class="fetched-models hidden">
+                  <div class="fetched-head">
+                    <span id="fetchedSummary" class="fetched-summary"></span>
+                    <div class="fetched-actions">
+                      <button id="btnFetchSelectAll" class="ui-button ui-button--ghost ui-button--sm" type="button">全选</button>
+                      <button id="btnFetchAddSelected" class="ui-button ui-button--primary ui-button--sm" type="button">添加所选</button>
+                      <button id="btnFetchClose" class="ui-button ui-button--ghost ui-button--sm" type="button">取消</button>
+                    </div>
+                  </div>
+                  <div id="fetchedModelList" class="fetched-model-list" role="group" aria-label="接口返回的可用模型"></div>
+                </div>
+                <div id="modelEditorList" class="model-editor-list"></div>
+
+                <div class="actions">
+                  <button id="btnSaveProvider" class="ui-button ui-button--primary" type="button">保存提供商</button>
+                  <button id="btnCancelProvider" class="ui-button ui-button--ghost" type="button">取消</button>
+                </div>
+              </div>
+
+              <details class="ui-accordion config-acc">
+                <summary class="ui-accordion__trigger">
+                  <span class="acc-label">当前配置<span class="hint">生效参数快照 · API 密钥不显示</span></span>
+                </summary>
+                <dl id="configList" class="config-list"></dl>
+              </details>
+            </div>
+
+            <div class="ui-tabs__panel" role="tabpanel" hidden>
+              <div id="runtimeFormError" class="ui-alert ui-alert--danger hidden" role="alert">
+                <span class="ui-alert__icon" aria-hidden="true">!</span>
+                <div class="ui-alert__content">
+                  <strong class="ui-alert__title">无法保存</strong>
+                  <p id="runtimeFormErrorText" class="ui-alert__text"></p>
+                </div>
+              </div>
+              <div class="runtime-grid">
+                <label class="ui-field">
+                  <span class="ui-field__label">首 token 超时（秒）</span>
+                  <input id="rsTimeout" class="ui-input" type="number" min="1" step="1" />
+                  <span class="ui-field__hint">流式请求等待首个 token 的最长时间，超过即报错。</span>
+                </label>
+                <label class="ui-field">
+                  <span class="ui-field__label">wait 动作上限（秒）</span>
+                  <input id="rsWaitMax" class="ui-input" type="number" min="0" step="1" />
+                  <span class="ui-field__hint">模型调用 wait 动作时允许的最长等待秒数。</span>
+                </label>
+                <label class="ui-field">
+                  <span class="ui-field__label">最大步数</span>
+                  <input id="rsMaxSteps" class="ui-input" type="number" min="1" step="1" />
+                  <span class="ui-field__hint">单个任务最多执行的模型动作步数。</span>
+                </label>
+                <label class="ui-field">
+                  <span class="ui-field__label">JPEG 质量（1~100）</span>
+                  <input id="rsImgQuality" class="ui-input" type="number" min="1" max="100" step="1" />
+                  <span class="ui-field__hint">发送给模型的截图压缩质量，越高越清晰但 token 更多。</span>
+                </label>
+                <label class="ui-field">
+                  <span class="ui-field__label">历史截图模式</span>
+                  <span class="ui-select">
+                    <select id="rsHistoryMode" class="ui-select__control">
+                      <option value="full">full · 全部保留</option>
+                      <option value="recent2">recent2 · 仅最近 2 张原图</option>
+                      <option value="text_only">text_only · 历史不带图</option>
+                    </select>
+                  </span>
+                  <span class="ui-field__hint">控制多步任务历史中截图如何保留。</span>
+                </label>
+                <label class="ui-field">
+                  <span class="ui-field__label">历史截图最多张数（0=不限）</span>
+                  <input id="rsHistoryMax" class="ui-input" type="number" min="0" step="1" />
+                  <span class="ui-field__hint">限制历史消息中保留的截图数量，避免长任务上下文膨胀。</span>
+                </label>
+              </div>
+              <div class="runtime-switches">
+                <label class="ui-switch runtime-switch">
+                  <input id="rsKeepThink" class="ui-switch__input" type="checkbox" />
+                  <span class="ui-switch__track"></span>
+                  <span class="ui-choice__text">保留历史思维链（KEEP_THINK）</span>
+                </label>
+              </div>
+              <p class="runtime-note">
+                全局运行设置对所有提供商与模型生效；坐标约定、调用风格、截图缩放、Max Tokens、温度、思考开关/字段/强度与推理回传在“模型与提供商”中按模型配置。
+              </p>
+              <div class="actions">
+                <button id="btnSaveRuntime" class="ui-button ui-button--primary" type="button">保存运行设置</button>
+              </div>
+            </div>
+
+            <div class="ui-tabs__panel" role="tabpanel" hidden>
+              <div id="voiceFormError" class="ui-alert ui-alert--danger hidden" role="alert">
+                <span class="ui-alert__icon" aria-hidden="true">!</span>
+                <div class="ui-alert__content">
+                  <strong class="ui-alert__title">无法保存</strong>
+                  <p id="voiceFormErrorText" class="ui-alert__text"></p>
+                </div>
+              </div>
+              <div class="runtime-grid voice-grid">
+                <label class="ui-field voice-wide">
+                  <span class="ui-field__label">DeepSeek 语音识别（复用提供商密钥）</span>
+                  <span class="ui-select">
+                    <select id="vsAsrProvider" class="ui-select__control"></select>
+                  </span>
+                  <span class="ui-field__hint">调用 DeepSeek 官方语音转文字接口 /v1/tools/asr（按所选提供商 API Base 推导）；请选择已配置 DeepSeek API 密钥的提供商。</span>
+                </label>
+                <label class="ui-field">
+                  <span class="ui-field__label">判定 AI 提供商（独立于任务模型）</span>
+                  <span class="ui-select">
+                    <select id="vsJudgeProvider" class="ui-select__control"></select>
+                  </span>
+                </label>
+                <label class="ui-field">
+                  <span class="ui-field__label">判定 AI 模型</span>
+                  <span class="ui-select">
+                    <select id="vsJudgeModel" class="ui-select__control"></select>
+                  </span>
+                  <span class="ui-field__hint">每说一段话先由 DeepSeek 转成文字，再交给该模型判断是否有价值；胡言乱语和语气词会被过滤。</span>
+                </label>
+              </div>
+              <p class="runtime-note">
+                顶栏麦克风按钮可随时开启/关闭实时语音监听（空闲时也可保持开启）。空闲时有效语音会写入任务指令并启动任务（3、2、1 倒计时）；任务运行时有效语音会插入执行任务 AI 的下一步；正在 wait 时会被语音打断，并告诉模型打断时还剩多少秒。
+              </p>
+              <div class="actions">
+                <button id="btnSaveVoice" class="ui-button ui-button--primary" type="button">保存语音设置</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </dialog>
+
+    <script src="aerkealenn-ui/ui.js" defer></script>
+    <script src="main.js"></script>
+  </body>
+</html>

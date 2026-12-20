@@ -1,0 +1,39 @@
+/* ==========================================================================
+   AERKEALENN UI · 无字体入口
+   --------------------------------------------------------------------------
+   给宿主项目复制用。字体不随包分发，先用系统回退：
+     "Alibaba PuHuiTi" → "MiSans" → "PingFang SC" → "Microsoft YaHei"
+   需要精确排版时，把源项目的 fonts-puhuiti.css / fonts-misans.css 放到
+   同目录，并在这段注释下面、tokens 的 @import 之前补两条 @import；
+   或者改成外部 woff2 的 @font-face。
+   ========================================================================== */
+
+@layer tokens, base, components;
+
+@import "./tokens.css";
+@import "./base.css";
+@import "./components/button.css";
+@import "./components/input.css";
+@import "./components/select.css";
+@import "./components/choice.css";
+@import "./components/switch.css";
+@import "./components/slider.css";
+@import "./components/upload.css";
+@import "./components/badge.css";
+@import "./components/alert.css";
+@import "./components/progress.css";
+@import "./components/spinner.css";
+@import "./components/skeleton.css";
+@import "./components/empty.css";
+@import "./components/card.css";
+@import "./components/breadcrumb.css";
+@import "./components/steps.css";
+@import "./components/menu.css";
+@import "./components/accordion.css";
+@import "./components/tabs.css";
+@import "./components/dialog.css";
+@import "./components/table.css";
+@import "./components/pagination.css";
+@import "./components/avatar.css";
+@import "./components/toast.css";
+@import "./motion.css";

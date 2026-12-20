@@ -1,0 +1,75 @@
+/* 提示条：像页边的一条批注，靠左侧的一道细线表达语气，底部压一条淡线。 */
+
+@layer components {
+  .ui-alert {
+    --ui-alert-tone: var(--ui-color-accent);
+
+    display: flex;
+    gap: var(--ui-space-3);
+    padding: var(--ui-space-3) var(--ui-space-4);
+    border: 0;
+    border-bottom: 1px solid var(--ui-color-line-soft);
+    border-left: 2px solid var(--ui-alert-tone);
+    border-radius: 0;
+    background: transparent;
+    color: var(--ui-color-text);
+    font-family: var(--ui-font-sans);
+    animation: ui-alert-in var(--ui-duration-slow) var(--ui-ease-out) both;
+  }
+
+  @keyframes ui-alert-in {
+    from {
+      opacity: 0;
+      filter: blur(3px);
+      transform: translateX(-4px);
+    }
+  }
+
+  .ui-alert--info {
+    --ui-alert-tone: var(--ui-color-info);
+  }
+
+  .ui-alert--success {
+    --ui-alert-tone: var(--ui-color-success);
+  }
+
+  .ui-alert--warning {
+    --ui-alert-tone: var(--ui-color-warning);
+  }
+
+  .ui-alert--danger {
+    --ui-alert-tone: var(--ui-color-danger);
+  }
+
+  .ui-alert__icon {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 18px;
+    height: 18px;
+    margin-top: 1px;
+    border: 1px solid currentColor;
+    border-radius: 0;
+    background: transparent;
+    color: var(--ui-alert-tone);
+    font-family: var(--ui-font-mono);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1;
+  }
+
+  .ui-alert__title {
+    display: block;
+    margin-bottom: 2px;
+    color: var(--ui-color-text);
+    font-size: var(--ui-text-sm);
+    font-weight: 600;
+    line-height: var(--ui-leading-snug);
+  }
+
+  .ui-alert__text {
+    color: var(--ui-color-text-muted);
+    font-size: var(--ui-text-sm);
+    line-height: var(--ui-leading-snug);
+  }
+}

@@ -1,0 +1,125 @@
+/* 按钮：文字，加一条线。
+   悬停时线的下底固定、上底向上滑，线变粗并染上主题色，文字跟着线的上沿一起上移。 */
+
+@layer components {
+  .ui-button {
+    --ui-button-fg: var(--ui-color-text);
+    --ui-button-line: var(--ui-color-line);
+    --ui-button-line-size: var(--ui-underline-width);
+    --ui-button-line-hover: var(--ui-underline-width-strong);
+    --ui-button-line-bottom: 4px;
+    /* 文字上移的量 = 线加粗的量，保证文字和线的间距不变 */
+    --ui-button-lift: calc(
+      var(--ui-button-line-hover) - var(--ui-button-line-size)
+    );
+
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--ui-space-2);
+    min-height: var(--ui-control-md);
+    padding: 0 var(--ui-space-2);
+    border: 0;
+    border-radius: 0;
+    background: var(--ui-color-field);
+    color: var(--ui-button-fg);
+    font-family: var(--ui-font-sans);
+    font-size: var(--ui-text-md);
+    font-weight: 500;
+    line-height: 1;
+    letter-spacing: 0.015em;
+    white-space: nowrap;
+    text-decoration: none;
+    user-select: none;
+    cursor: pointer;
+    transition:
+      color var(--ui-duration-fast) var(--ui-ease),
+      background-color var(--ui-duration-fast) var(--ui-ease),
+      transform var(--ui-duration-fast) var(--ui-ease);
+  }
+
+  .ui-button::after {
+    content: "";
+    position: absolute;
+    right: 0;
+    bottom: var(--ui-button-line-bottom);
+    left: 0;
+    height: var(--ui-button-line-size);
+    background: var(--ui-button-line);
+    transition:
+      height var(--ui-duration-fast) var(--ui-ease),
+      bottom var(--ui-duration-fast) var(--ui-ease),
+      background-color var(--ui-duration-fast) var(--ui-ease);
+  }
+
+  .ui-button:hover:not(:disabled) {
+    color: var(--ui-color-text);
+    transform: translateY(calc(-1 * var(--ui-button-lift)));
+  }
+
+  /* 按钮整体上移时把线往下补同样的距离，线的下底保持不动 */
+  .ui-button:hover:not(:disabled)::after {
+    bottom: calc(var(--ui-button-line-bottom) - var(--ui-button-lift));
+    height: var(--ui-button-line-hover);
+    background: var(--ui-color-accent);
+  }
+
+  .ui-button:focus-visible {
+    outline: 1px solid var(--ui-color-accent);
+    outline-offset: 4px;
+  }
+
+  .ui-button:disabled {
+    opacity: 0.32;
+    cursor: not-allowed;
+  }
+
+  /* 主操作：字更重，线更实 */
+  .ui-button--primary {
+    --ui-button-fg: var(--ui-color-text);
+    --ui-button-line-size: calc(var(--ui-underline-width) + 1px);
+    --ui-button-line-hover: calc(var(--ui-underline-width) + 2px);
+    font-weight: 600;
+  }
+
+  /* 幽灵按钮：平时不画线，悬停才出现 */
+  .ui-button--ghost {
+    --ui-button-fg: var(--ui-color-text-muted);
+    --ui-button-line: transparent;
+    background: transparent;
+  }
+
+  .ui-button--ghost:hover:not(:disabled) {
+    --ui-button-fg: var(--ui-color-text);
+    color: var(--ui-color-text);
+  }
+
+  /* 危险操作：文字和线保持危险色，不参与主题色变化 */
+  .ui-button--danger {
+    --ui-button-fg: var(--ui-color-danger);
+    --ui-button-line: var(--ui-color-danger);
+  }
+
+  .ui-button--danger:hover:not(:disabled) {
+    --ui-button-fg: var(--ui-color-danger);
+    color: var(--ui-color-danger);
+  }
+
+  .ui-button--danger:hover:not(:disabled)::after {
+    background: var(--ui-color-danger);
+  }
+
+  /* 尺寸 */
+  .ui-button--sm {
+    min-height: var(--ui-control-sm);
+    font-size: var(--ui-text-sm);
+    --ui-button-line-bottom: 2px;
+  }
+
+  .ui-button--lg {
+    min-height: var(--ui-control-lg);
+    font-size: var(--ui-text-lg);
+    --ui-button-line-bottom: 7px;
+  }
+}

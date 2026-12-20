@@ -1,0 +1,146 @@
+/* 对话框：一张带黑边的半透明毛玻璃，直接压在页面上。 */
+
+@layer components {
+  .ui-dialog {
+    width: min(440px, calc(100vw - 32px));
+    max-width: none;
+    max-height: calc(100dvh - 32px);
+    margin: auto;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--ui-color-text);
+    font-family: var(--ui-font-sans);
+    font-size: var(--ui-text-md);
+    line-height: var(--ui-leading-normal);
+  }
+
+  .ui-dialog::backdrop {
+    background: var(--ui-color-overlay);
+    backdrop-filter: blur(2px);
+  }
+
+  .ui-dialog[open] {
+    animation: ui-dialog-in var(--ui-duration-base) var(--ui-ease-out);
+  }
+
+  .ui-dialog[open]::backdrop {
+    animation: ui-dialog-backdrop-in var(--ui-duration-base) var(--ui-ease-out);
+  }
+
+  .ui-dialog.is-closing {
+    animation: ui-dialog-out var(--ui-duration-base) var(--ui-ease-in)
+      forwards;
+    pointer-events: none;
+  }
+
+  .ui-dialog.is-closing::backdrop {
+    animation: ui-dialog-backdrop-out var(--ui-duration-base) var(--ui-ease-in)
+      forwards;
+  }
+
+  @keyframes ui-dialog-in {
+    from {
+      opacity: 0;
+      filter: blur(6px);
+      transform: translateY(8px);
+    }
+  }
+
+  @keyframes ui-dialog-out {
+    to {
+      opacity: 0;
+      filter: blur(6px);
+      transform: translateY(6px);
+    }
+  }
+
+  @keyframes ui-dialog-backdrop-in {
+    from {
+      opacity: 0;
+    }
+  }
+
+  @keyframes ui-dialog-backdrop-out {
+    to {
+      opacity: 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ui-dialog[open],
+    .ui-dialog.is-closing,
+    .ui-dialog[open]::backdrop,
+    .ui-dialog.is-closing::backdrop {
+      animation: none;
+    }
+  }
+
+  .ui-dialog__surface {
+    overflow: hidden;
+    border: 1px solid var(--ui-color-line);
+    border-radius: 0;
+    background: var(--ui-color-surface);
+    box-shadow: var(--ui-shadow-lg);
+  }
+
+  .ui-dialog__head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--ui-space-3);
+    padding: var(--ui-space-5) var(--ui-space-5) 0;
+  }
+
+  .ui-dialog__title {
+    color: var(--ui-color-text);
+    font-size: var(--ui-text-xl);
+    font-weight: 600;
+    line-height: var(--ui-leading-tight);
+    letter-spacing: -0.01em;
+  }
+
+  .ui-dialog__desc {
+    margin-top: var(--ui-space-1);
+    color: var(--ui-color-text-muted);
+    font-size: var(--ui-text-sm);
+    line-height: var(--ui-leading-snug);
+  }
+
+  .ui-dialog__close {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 28px;
+    height: 28px;
+    margin: -4px -6px 0 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--ui-color-text-muted);
+    font-size: 20px;
+    line-height: 1;
+    cursor: pointer;
+    transition:
+      color var(--ui-duration-fast) var(--ui-ease),
+      background-color var(--ui-duration-fast) var(--ui-ease);
+  }
+
+  .ui-dialog__close:hover {
+    background: var(--ui-color-surface-sunken);
+    color: var(--ui-color-text);
+  }
+
+  .ui-dialog__body {
+    display: grid;
+    gap: var(--ui-space-4);
+    padding: var(--ui-space-5);
+  }
+
+  .ui-dialog__foot {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--ui-space-4);
+    padding: var(--ui-space-3) var(--ui-space-5) var(--ui-space-5);
+  }
+}

@@ -1,0 +1,106 @@
+/* 表格：与卡片同框，上下黑线、左右浅灰侧线，中间是发丝行线。 */
+
+@layer components {
+  .ui-table-wrap {
+    width: 100%;
+    overflow-x: auto;
+    border-top: var(--ui-underline-width) solid var(--ui-color-line);
+    border-bottom: var(--ui-underline-width) solid var(--ui-color-line);
+    border-right: var(--ui-underline-width) solid var(--ui-color-card-side);
+    border-left: var(--ui-underline-width) solid var(--ui-color-card-side);
+    border-radius: 0;
+    background: var(--ui-color-surface);
+  }
+
+  .ui-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: var(--ui-font-sans);
+    font-size: var(--ui-text-sm);
+    line-height: var(--ui-leading-snug);
+  }
+
+  .ui-table th,
+  .ui-table td {
+    position: relative;
+  }
+
+  /* 列分隔线只画在单元格内部，上下留空，不碰外框与表头横线。 */
+  .ui-table th:not(:first-child)::before,
+  .ui-table td:not(:first-child)::before {
+    position: absolute;
+    top: var(--ui-table-divider-inset);
+    bottom: var(--ui-table-divider-inset);
+    left: 0;
+    width: 1px;
+    background: var(--ui-color-card-side);
+    content: "";
+    pointer-events: none;
+  }
+
+  .ui-table th {
+    padding: var(--ui-space-2) var(--ui-space-2);
+    border-bottom: 1px solid var(--ui-color-line);
+    background: transparent;
+    color: var(--ui-color-text-muted);
+    font-family: var(--ui-font-sans);
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-align: center;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .ui-table td {
+    padding: var(--ui-space-3) var(--ui-space-2);
+    border-bottom: 1px solid var(--ui-color-line-soft);
+    color: var(--ui-color-text);
+    text-align: center;
+    white-space: nowrap;
+  }
+
+  .ui-table tbody tr {
+    animation: ui-table-row-in var(--ui-duration-slow) var(--ui-ease-out) both;
+    transition: background-color var(--ui-duration-fast) var(--ui-ease);
+  }
+
+  .ui-table tbody tr:nth-child(2) {
+    animation-delay: 35ms;
+  }
+
+  .ui-table tbody tr:nth-child(3) {
+    animation-delay: 70ms;
+  }
+
+  .ui-table tbody tr:nth-child(4) {
+    animation-delay: 105ms;
+  }
+
+  .ui-table tbody tr:nth-child(5) {
+    animation-delay: 140ms;
+  }
+
+  .ui-table tbody tr:nth-child(n + 6) {
+    animation-delay: 175ms;
+  }
+
+  .ui-table tbody tr:last-child td {
+    border-bottom: 0;
+  }
+
+  .ui-table tbody tr:hover {
+    background: var(--ui-color-field);
+  }
+
+  @keyframes ui-table-row-in {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+  }
+
+  .ui-table .is-numeric {
+    font-variant-numeric: tabular-nums;
+  }
+}
