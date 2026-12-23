@@ -303,6 +303,22 @@ kbd {
 
 .status-dot[data-state="finished"] {
   background: var(--ui-color-success);
+  animation: hud-finish-dot 700ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes hud-finish-dot {
+  0% {
+    transform: scale(0.7);
+    box-shadow: 0 0 0 0 var(--ui-color-success);
+  }
+  55% {
+    transform: scale(1.35);
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--ui-color-success) 30%, transparent);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 9px transparent;
+  }
 }
 
 .status-dot[data-state="need_user"],
@@ -345,6 +361,7 @@ kbd {
 }
 
 .top-icon-btn .start-run-icon,
+.top-icon-btn .start-done-icon,
 #btnPause .resume-icon {
   display: none;
 }
@@ -635,6 +652,102 @@ body[data-countdown="true"] #btnStart:disabled {
 
 .pause-count.is-tick {
   animation: hud-count-pop 0.32s ease-out;
+}
+
+/* ── 任务完成动画：开始按钮变为绿色对勾 + 顶栏下划线扫过（全部落在现有可见区域内） ── */
+
+.zone-top::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: var(--ui-underline-width-strong);
+  background: var(--ui-color-success);
+  opacity: 0;
+  pointer-events: none;
+}
+
+body.is-task-finished .zone-top::after {
+  animation: hud-finish-underline 1500ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes hud-finish-underline {
+  0% {
+    opacity: 0;
+    transform: scaleX(0);
+  }
+  18% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+  72% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scaleX(1);
+  }
+}
+
+body.is-task-finished #btnStart,
+body.is-task-finished[data-config-ok="true"] #btnStart:hover:not(:disabled),
+body.is-task-finished[data-config-ok="true"] #btnStart:focus-visible:not(:disabled) {
+  --ui-button-fg: var(--ui-color-success);
+  --ui-button-line: var(--ui-color-success);
+  color: var(--ui-color-success);
+  animation: hud-finish-btn 560ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+body.is-task-finished #btnStart::after {
+  background: var(--ui-color-success);
+}
+
+body.is-task-finished #btnStart .start-play-icon,
+body.is-task-finished #btnStart .start-run-icon {
+  display: none;
+}
+
+body.is-task-finished #btnStart .start-done-icon {
+  display: block;
+}
+
+body.is-task-finished #btnStart .start-done-icon path {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+  animation: hud-finish-check 420ms cubic-bezier(0.22, 1, 0.36, 1) 90ms forwards;
+}
+
+@keyframes hud-finish-btn {
+  0% {
+    transform: scale(0.88);
+  }
+  55% {
+    transform: scale(1.14);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes hud-finish-check {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.is-task-finished .zone-top::after,
+  body.is-task-finished #btnStart,
+  body.is-task-finished #btnStart .start-done-icon path,
+  .status-dot[data-state="finished"] {
+    animation: none;
+  }
+
+  body.is-task-finished #btnStart .start-done-icon path {
+    stroke-dashoffset: 0;
+  }
 }
 
 /* ── 语音实时操作字幕条（仅显示，不接收鼠标；收起时隐藏） ── */

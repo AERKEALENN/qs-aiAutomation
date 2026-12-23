@@ -155,6 +155,12 @@ pub struct ActiveSelectionFile {
     pub model: String,
 }
 
+/// 语音识别固定调用 DeepSeek 官方 `POST {API Base}/v1/tools/asr`：
+/// 只有 API Base 指向 DeepSeek 的提供商才具备该接口，不能使用其他模型提供商。
+pub fn is_deepseek_asr_base(api_base: &str) -> bool {
+    api_base.trim().to_ascii_lowercase().contains("deepseek")
+}
+
 /// 语音实时操作设置（保存在 providers.json 的 voice 中）。
 /// 语音识别固定调用 DeepSeek 官方 ASR 接口，密钥复用所选提供商；
 /// 判定 AI 单独选择提供商与模型，与当前任务执行模型解耦。
@@ -595,9 +601,7 @@ impl ProviderStore {
             self.file
                 .providers
                 .iter()
-                .find(|p| {
-                    p.api_base.to_lowercase().contains("deepseek") && !p.api_key.trim().is_empty()
-                })
+                .find(|p| is_deepseek_asr_base(&p.api_base) && !p.api_key.trim().is_empty())
                 .map(|p| p.id.clone())
                 .ok_or_else(|| {
                     "请先在“设置 → 语音模式”选择用于 DeepSeek 语音识别的提供商".to_string()
@@ -609,6 +613,12 @@ impl ProviderStore {
             .iter()
             .find(|p| p.id == asr_id)
             .ok_or_else(|| format!("语音识别所选提供商不存在：{}", asr_id))?;
+        if !is_deepseek_asr_base(&ap.api_base) {
+            return Err(format!(
+                "语音识别仅支持 DeepSeek 官方接口：提供商「{}」的 API Base 需指向 api.deepseek.com（当前：{}）",
+                ap.name, ap.api_base
+            ));
+        }
         let asr_key = ap.api_key.trim().to_string();
         if asr_key.is_empty() {
             return Err(format!("语音识别所选提供商「{}」未配置 API 密钥", ap.name));
@@ -648,6 +658,12 @@ impl ProviderStore {
             .iter()
             .find(|p| p.id == voice.asr_provider)
             .ok_or_else(|| format!("语音识别所选提供商不存在：{}", voice.asr_provider))?;
+        if !is_deepseek_asr_base(&ap.api_base) {
+            return Err(format!(
+                "语音识别仅支持 DeepSeek 官方接口：提供商「{}」的 API Base 需指向 api.deepseek.com（当前：{}）",
+                ap.name, ap.api_base
+            ));
+        }
         if ap.api_key.trim().is_empty() {
             return Err(format!("语音识别所选提供商「{}」未配置 API 密钥", ap.name));
         }
@@ -679,7 +695,7 @@ impl ProviderStore {
             .file
             .providers
             .iter()
-            .any(|p| p.id == self.file.voice.asr_provider);
+            .any(|p| p.id == self.file.voice.asr_provider && is_deepseek_asr_base(&p.api_base));
         if !asr_ok {
             self.file.voice.asr_provider.clear();
         }
@@ -1776,6 +1792,28 @@ mod tests {
             judge_model: "missing-model".into(),
         };
         assert!(store.save_voice_settings(bad).is_err());
+
+        // 语音识别仅支持 DeepSeek 官方接口：其他提供商的 API Base 不能用于 ASR
+        store
+            .save_provider(provider_input(
+                None,
+                "OpenCode Go",
+                "https://opencode.ai/inference/go/v1",
+                Some("sk-other"),
+            ))
+            .unwrap();
+        let bad_asr = VoiceSettings {
+            asr_provider: "opencode-go".into(),
+            judge_provider: "deepseek".into(),
+            judge_model: "deepseek-flash".into(),
+        };
+        let err = store.save_voice_settings(bad_asr).unwrap_err();
+        assert!(
+            err.contains("DeepSeek 官方接口"),
+            "unexpected error: {}",
+            err
+        );
+        assert_eq!(store.view().voice.asr_provider, "deepseek");
 
         store.delete_provider("deepseek").unwrap();
         assert_eq!(store.view().voice, VoiceSettings::default());

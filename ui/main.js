@@ -185,6 +185,9 @@ const BAR_AUTO_COLLAPSE_MS = 2500;
 /// 顶栏收起/展开成蓝色细线的动画时长（与 style.css 的 hud-bar-* 保持一致）。
 const BAR_COLLAPSE_ANIM_MS = 220;
 const BAR_EXPAND_ANIM_MS = 220;
+/// 模型结束任务时的完成动画时长（与 style.css 的 hud-finish-* 保持一致）。
+let finishAnimTimer = null;
+const FINISH_ANIM_MS = 1500;
 
 /// 原生主窗口当前是否已缩成屏幕顶端居中的 200×2 蓝色细线小窗（收起态）。
 let windowCompact = false;
@@ -834,14 +837,37 @@ function setRunningUI(isRunning, kind) {
     stopTimer();
     clearPauseUI();
   }
+  if (isRunning) clearFinishAnimation();
   if (voiceHint) voiceHint.textContent = running ? "任务运行中" : "空闲";
   updateBarAutoCollapse();
   updateButtons();
 }
 
+/// 结束任务完成动画：移除状态类并清掉定时器（新任务开始或再次结束时调用）。
+function clearFinishAnimation() {
+  if (finishAnimTimer) {
+    clearTimeout(finishAnimTimer);
+    finishAnimTimer = null;
+  }
+  document.body.classList.remove("is-task-finished");
+}
+
+/// 模型调用 finished 结束任务时播放一次完成动画：开始按钮变为画勾的绿色对勾、顶栏下划线扫过、状态点弹开。
+function playFinishAnimation() {
+  clearFinishAnimation();
+  // 先让移除状态类生效，保证连续两次完成任务时动画都能从头播放。
+  void zoneTop.offsetWidth;
+  document.body.classList.add("is-task-finished");
+  finishAnimTimer = setTimeout(() => {
+    finishAnimTimer = null;
+    document.body.classList.remove("is-task-finished");
+  }, FINISH_ANIM_MS);
+}
+
 function finishRunUI(state, message) {
   running = false;
   stopTimer();
+  clearFinishAnimation();
   const elapsed = startedAt ? (performance.now() - startedAt) / 1000 : 0;
   if (elapsed > 0) {
     statElapsed.textContent = `${elapsed.toFixed(1)}s`;
@@ -851,6 +877,7 @@ function finishRunUI(state, message) {
   if (startConfirm) setStartConfirm(false);
   const [text, cls] = STATE_TEXT[state] || [state || "空闲", "idle"];
   setBadge(text, cls);
+  if (state === "finished" && runKind === "task") playFinishAnimation();
   if (state === "stopped" && message) {
     stateBadge.title = message;
   } else {
@@ -1211,6 +1238,12 @@ async function handleVoiceToggle() {
   }
 }
 
+function isDeepSeekAsrProvider(p) {
+  return String((p && p.api_base) || "")
+    .toLowerCase()
+    .includes("deepseek");
+}
+
 function fillVoiceProviderSelect(sel, providers, desired, preferDeepseek) {
   if (!sel) return "";
   sel.innerHTML = "";
@@ -1224,9 +1257,7 @@ function fillVoiceProviderSelect(sel, providers, desired, preferDeepseek) {
   if (has(desired)) {
     sel.value = desired;
   } else if (preferDeepseek) {
-    const ds = (providers || []).find((p) =>
-      String(p.api_base || "").toLowerCase().includes("deepseek")
-    );
+    const ds = (providers || []).find(isDeepSeekAsrProvider);
     if (ds) sel.value = ds.id;
   }
   if (sel.selectedIndex < 0 && sel.options.length) sel.selectedIndex = 0;
@@ -1256,7 +1287,8 @@ function renderVoiceForm(force) {
   if (!force && voiceDirty) return;
   const providers = providersView.providers || [];
   const v = providersView.voice || {};
-  fillVoiceProviderSelect(vsAsrProvider, providers, v.asr_provider || "", true);
+  const asrProviders = providers.filter(isDeepSeekAsrProvider);
+  fillVoiceProviderSelect(vsAsrProvider, asrProviders, v.asr_provider || "", true);
   const desiredJudgeProvider = v.judge_provider || providersView.active_provider || "";
   const judgeProviderId = fillVoiceProviderSelect(
     vsJudgeProvider,
@@ -1280,7 +1312,11 @@ function readVoiceForm() {
   const asr_provider = vsAsrProvider ? vsAsrProvider.value : "";
   const judge_provider = vsJudgeProvider ? vsJudgeProvider.value : "";
   const judge_model = vsJudgeModel ? vsJudgeModel.value : "";
-  if (!asr_provider) throw new Error("请选择 DeepSeek 语音识别使用的提供商");
+  if (!asr_provider) {
+    throw new Error(
+      "语音识别仅支持 DeepSeek 官方接口：请先在“模型与提供商”中添加 API Base 指向 api.deepseek.com 且已填写 API 密钥的提供商"
+    );
+  }
   if (!judge_provider || !judge_model) throw new Error("请选择判定 AI 的提供商和模型");
   return { asr_provider, judge_provider, judge_model };
 }

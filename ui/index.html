@@ -40,6 +40,7 @@
         <button id="btnStart" class="ui-button ui-button--primary top-icon-btn" type="button" data-hit title="开始执行（Ctrl+Enter）" aria-label="开始执行">
           <svg class="start-play-icon" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="none" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" /></svg>
           <svg class="start-run-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56" /></svg>
+          <svg class="start-done-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M5 12.5 9.2 16.7 19 7" /></svg>
         </button>
         <button id="btnPause" class="ui-button ui-button--ghost top-icon-btn" type="button" data-hit disabled title="暂停任务" aria-label="暂停任务">
           <svg class="pause-icon" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="none" aria-hidden="true"><rect x="6" y="4.5" width="4" height="15" /><rect x="14" y="4.5" width="4" height="15" /></svg>
@@ -454,11 +455,11 @@
               </div>
               <div class="runtime-grid voice-grid">
                 <label class="ui-field voice-wide">
-                  <span class="ui-field__label">DeepSeek 语音识别（复用提供商密钥）</span>
+                  <span class="ui-field__label">DeepSeek 语音识别（仅 DeepSeek 官方提供商）</span>
                   <span class="ui-select">
                     <select id="vsAsrProvider" class="ui-select__control"></select>
                   </span>
-                  <span class="ui-field__hint">调用 DeepSeek 官方语音转文字接口 /v1/tools/asr（按所选提供商 API Base 推导）；请选择已配置 DeepSeek API 密钥的提供商。</span>
+                  <span class="ui-field__hint">仅列出 API Base 指向 api.deepseek.com 的提供商（语音识别固定调用 DeepSeek 官方 /v1/tools/asr 并复用其 API 密钥）；其他模型提供商没有该接口，已自动排除。</span>
                 </label>
                 <label class="ui-field">
                   <span class="ui-field__label">判定 AI 提供商（独立于任务模型）</span>
