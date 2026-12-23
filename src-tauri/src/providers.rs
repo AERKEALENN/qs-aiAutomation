@@ -54,6 +54,10 @@ fn default_history_img_max() -> usize {
     6
 }
 
+fn default_judge_enabled() -> bool {
+    true
+}
+
 /// 全局运行设置（对所有提供商/模型生效，在“设置 → 全局运行设置”中编辑）。
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct RuntimeSettings {
@@ -163,15 +167,28 @@ pub fn is_deepseek_asr_base(api_base: &str) -> bool {
 
 /// 语音实时操作设置（保存在 providers.json 的 voice 中）。
 /// 语音识别固定调用 DeepSeek 官方 ASR 接口，密钥复用所选提供商；
-/// 判定 AI 单独选择提供商与模型，与当前任务执行模型解耦。
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
+/// 判定 AI 单独选择提供商与模型，与当前任务执行模型解耦；可关闭判定 AI 直接采用转写文本。
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct VoiceSettings {
+    #[serde(default = "default_judge_enabled")]
+    pub judge_enabled: bool,
     #[serde(default)]
     pub asr_provider: String,
     #[serde(default)]
     pub judge_provider: String,
     #[serde(default)]
     pub judge_model: String,
+}
+
+impl Default for VoiceSettings {
+    fn default() -> Self {
+        VoiceSettings {
+            judge_enabled: true,
+            asr_provider: String::new(),
+            judge_provider: String::new(),
+            judge_model: String::new(),
+        }
+    }
 }
 
 /// 启动语音模式时解析出的运行时配置（包含密钥，仅在内存中使用，不返回前端/不写日志）。
@@ -181,7 +198,8 @@ pub struct VoiceRuntimeConfig {
     pub asr_key: String,
     pub judge_provider_name: String,
     pub judge_model: String,
-    pub judge: Config,
+    /// 关闭判定 AI 时为 None，语音转写会直接作为指令使用。
+    pub judge: Option<Config>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -625,8 +643,20 @@ impl ProviderStore {
         }
         let judge_provider = v.judge_provider.trim();
         let judge_model = v.judge_model.trim();
+        if !v.judge_enabled {
+            return Ok(VoiceRuntimeConfig {
+                asr_provider_name: ap.name.clone(),
+                asr_url: crate::api::deepseek_asr_url(&ap.api_base),
+                asr_key,
+                judge_provider_name: String::new(),
+                judge_model: String::new(),
+                judge: None,
+            });
+        }
         if judge_provider.is_empty() || judge_model.is_empty() {
-            return Err("请先在“设置 → 语音模式”选择判定 AI 的提供商和模型".to_string());
+            return Err(
+                "请先在“设置 → 语音模式”选择判定 AI 的提供商和模型，或关闭判定 AI".to_string(),
+            );
         }
         let judge_provider_cfg = self
             .file
@@ -641,7 +671,7 @@ impl ProviderStore {
             asr_key,
             judge_provider_name: judge_provider_cfg.name.clone(),
             judge_model: judge.model.clone(),
-            judge,
+            judge: Some(judge),
         })
     }
 
@@ -667,23 +697,25 @@ impl ProviderStore {
         if ap.api_key.trim().is_empty() {
             return Err(format!("语音识别所选提供商「{}」未配置 API 密钥", ap.name));
         }
-        if voice.judge_provider.is_empty() || voice.judge_model.is_empty() {
-            return Err("请选择判定 AI 的提供商和模型".to_string());
-        }
-        let jp = self
-            .file
-            .providers
-            .iter()
-            .find(|p| p.id == voice.judge_provider)
-            .ok_or_else(|| format!("判定 AI 所选提供商不存在：{}", voice.judge_provider))?;
-        if !jp.models.iter().any(|m| m.id == voice.judge_model) {
-            return Err(format!(
-                "判定 AI 所选提供商「{}」中不存在模型：{}",
-                jp.name, voice.judge_model
-            ));
-        }
-        if jp.api_key.trim().is_empty() {
-            return Err(format!("判定 AI 所选提供商「{}」未配置 API 密钥", jp.name));
+        if voice.judge_enabled {
+            if voice.judge_provider.is_empty() || voice.judge_model.is_empty() {
+                return Err("请选择判定 AI 的提供商和模型，或关闭判定 AI".to_string());
+            }
+            let jp = self
+                .file
+                .providers
+                .iter()
+                .find(|p| p.id == voice.judge_provider)
+                .ok_or_else(|| format!("判定 AI 所选提供商不存在：{}", voice.judge_provider))?;
+            if !jp.models.iter().any(|m| m.id == voice.judge_model) {
+                return Err(format!(
+                    "判定 AI 所选提供商「{}」中不存在模型：{}",
+                    jp.name, voice.judge_model
+                ));
+            }
+            if jp.api_key.trim().is_empty() {
+                return Err(format!("判定 AI 所选提供商「{}」未配置 API 密钥", jp.name));
+            }
         }
         self.file.voice = voice;
         self.persist()?;
@@ -1771,6 +1803,7 @@ mod tests {
             ))
             .unwrap();
         let voice = VoiceSettings {
+            judge_enabled: true,
             asr_provider: "deepseek".into(),
             judge_provider: "deepseek".into(),
             judge_model: "deepseek-flash".into(),
@@ -1783,10 +1816,11 @@ mod tests {
         let rt = reloaded.voice_runtime().unwrap();
         assert_eq!(rt.asr_url, "https://api.deepseek.com/v1/tools/asr");
         assert_eq!(rt.asr_key, "sk-voice-secret");
-        assert_eq!(rt.judge.model, "deepseek-flash");
-        assert_eq!(rt.judge.api_key, "sk-voice-secret");
+        assert_eq!(rt.judge.as_ref().unwrap().model, "deepseek-flash");
+        assert_eq!(rt.judge.as_ref().unwrap().api_key, "sk-voice-secret");
 
         let bad = VoiceSettings {
+            judge_enabled: true,
             asr_provider: "deepseek".into(),
             judge_provider: "deepseek".into(),
             judge_model: "missing-model".into(),
@@ -1803,6 +1837,7 @@ mod tests {
             ))
             .unwrap();
         let bad_asr = VoiceSettings {
+            judge_enabled: true,
             asr_provider: "opencode-go".into(),
             judge_provider: "deepseek".into(),
             judge_model: "deepseek-flash".into(),
@@ -1815,8 +1850,40 @@ mod tests {
         );
         assert_eq!(store.view().voice.asr_provider, "deepseek");
 
+        // 可关闭判定 AI：不校验判定模型，运行时 judge 为 None，转写文本直接作为指令
+        let no_judge = VoiceSettings {
+            judge_enabled: false,
+            asr_provider: "deepseek".into(),
+            judge_provider: String::new(),
+            judge_model: String::new(),
+        };
+        store.save_voice_settings(no_judge.clone()).unwrap();
+        let rt = ProviderStore::load(&dir).voice_runtime().unwrap();
+        assert!(rt.judge.is_none());
+        assert_eq!(rt.judge_provider_name, "");
+        assert_eq!(rt.judge_model, "");
+        assert!(!store.view().voice.judge_enabled);
+
         store.delete_provider("deepseek").unwrap();
-        assert_eq!(store.view().voice, VoiceSettings::default());
+        let after_delete = store.view().voice;
+        assert_eq!(after_delete.asr_provider, "");
+        assert_eq!(after_delete.judge_provider, "");
+        assert_eq!(after_delete.judge_model, "");
+        assert!(!after_delete.judge_enabled);
+        assert!(VoiceSettings::default().judge_enabled);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn voice_settings_without_judge_enabled_default_to_enabled() {
+        let dir = temp_dir("voice-default");
+        fs::write(
+            dir.join(PROVIDERS_FILE),
+            r#"{"version":1,"voice":{"asr_provider":"deepseek","judge_provider":"deepseek","judge_model":"deepseek-flash"}}"#,
+        )
+        .unwrap();
+        let store = ProviderStore::load(&dir);
+        assert!(store.view().voice.judge_enabled);
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -1,8 +1,9 @@
-//! 语音实时操作：麦克风采集 → 能量 VAD 分段 → DeepSeek ASR → 独立判定 AI →
+//! 语音实时操作：麦克风采集 → 能量 VAD 分段 → DeepSeek ASR →（可选）独立判定 AI →
 //! 有效指令插入执行任务 AI（空闲时交给前端启动任务）。
 //!
 //! DeepSeek ASR 不支持流式，因此本模块在说话过程中按固定间隔把当前整段语音上传获取
-//! 增量转写用于实时字幕；停顿结束后再上传完整一段做最终转写并交给判定 AI。
+//! 增量转写用于实时字幕；停顿结束后再上传完整一段做最终转写并交给判定 AI
+//! （关闭判定 AI 时直接采用转写文本）。
 
 use crate::api::{self, ApiError};
 use crate::providers::VoiceRuntimeConfig;
@@ -64,10 +65,16 @@ pub fn start(app: AppHandle, cfg: VoiceRuntimeConfig, state: &VoiceState) -> Res
             cancel: cancel.clone(),
         });
     }
-    let info = format!(
-        "[语音] 已开启实时语音监听（识别：DeepSeek ASR / {}；判定 AI：{} / {}）",
-        cfg.asr_provider_name, cfg.judge_provider_name, cfg.judge_model
-    );
+    let info = match &cfg.judge {
+        Some(_) => format!(
+            "[语音] 已开启实时语音监听（识别：DeepSeek ASR / {}；判定 AI：{} / {}）",
+            cfg.asr_provider_name, cfg.judge_provider_name, cfg.judge_model
+        ),
+        None => format!(
+            "[语音] 已开启实时语音监听（识别：DeepSeek ASR / {}；判定 AI：已关闭，直接采用转写文本）",
+            cfg.asr_provider_name
+        ),
+    };
     let app2 = app.clone();
     let cancel2 = cancel.clone();
     let spawn = std::thread::Builder::new()
@@ -418,7 +425,7 @@ impl Vad {
 struct NetCtx {
     app: AppHandle,
     cfg: Arc<VoiceRuntimeConfig>,
-    http: reqwest::Client,
+    http: Option<reqwest::Client>,
     asr_client: reqwest::Client,
     cancel: CancellationToken,
 }
@@ -545,7 +552,13 @@ async fn judge_transcript(
         json!({"role": "system", "content": JUDGE_SYSTEM_PROMPT}),
         json!({"role": "user", "content": user}),
     ];
-    let reply = api::call_model(&ctx.http, &ctx.cfg.judge, &messages, None, &ctx.cancel).await?;
+    let Some(judge_cfg) = ctx.cfg.judge.as_ref() else {
+        return Err(ApiError::Other("判定 AI 已关闭".to_string()));
+    };
+    let Some(http) = ctx.http.as_ref() else {
+        return Err(ApiError::Other("判定 AI HTTP 客户端未初始化".to_string()));
+    };
+    let reply = api::call_model(http, judge_cfg, &messages, None, &ctx.cancel).await?;
     let content = reply.content.trim();
     if content.is_empty() {
         return Err(ApiError::Other("判定 AI 返回了空内容".to_string()));
@@ -585,40 +598,49 @@ async fn process_final(ctx: &NetCtx, job: FinalJob) {
         return;
     }
     emit_log_safe(app, &format!("[语音] 转写：{}", transcript));
-    emit_voice_state(app, true, "judging", &transcript, "", None);
 
-    let task_instruction = crate::state::active_run_handle(app)
-        .filter(|h| h.allow_pause)
-        .map(|h| h.task_instruction())
-        .unwrap_or_default();
-    let verdict = match judge_transcript(ctx, &transcript, &task_instruction).await {
-        Ok(v) => v,
-        Err(ApiError::Cancelled) => return,
-        Err(ApiError::Other(e)) => {
-            emit_log_safe(app, &format!("[语音] 判定 AI 失败：{}", e));
-            emit_voice_state(app, true, "error", &transcript, &e, None);
+    let instruction = if ctx.cfg.judge.is_some() {
+        emit_voice_state(app, true, "judging", &transcript, "", None);
+        let task_instruction = crate::state::active_run_handle(app)
+            .filter(|h| h.allow_pause)
+            .map(|h| h.task_instruction())
+            .unwrap_or_default();
+        let verdict = match judge_transcript(ctx, &transcript, &task_instruction).await {
+            Ok(v) => v,
+            Err(ApiError::Cancelled) => return,
+            Err(ApiError::Other(e)) => {
+                emit_log_safe(app, &format!("[语音] 判定 AI 失败：{}", e));
+                emit_voice_state(app, true, "error", &transcript, &e, None);
+                return;
+            }
+        };
+        if ctx.cancel.is_cancelled() {
             return;
         }
-    };
-    if ctx.cancel.is_cancelled() {
-        return;
-    }
-    if !verdict.useful {
-        let reason = if verdict.reason.is_empty() {
-            "无有效指令".to_string()
+        if !verdict.useful {
+            let reason = if verdict.reason.is_empty() {
+                "无有效指令".to_string()
+            } else {
+                verdict.reason
+            };
+            emit_log_safe(app, &format!("[语音] 已过滤：{}（{}）", transcript, reason));
+            emit_voice_state(app, true, "filtered", &transcript, &reason, Some(false));
+            return;
+        }
+        let instruction = if verdict.instruction.trim().is_empty() {
+            transcript.clone()
         } else {
-            verdict.reason
+            verdict.instruction.trim().to_string()
         };
-        emit_log_safe(app, &format!("[语音] 已过滤：{}（{}）", transcript, reason));
-        emit_voice_state(app, true, "filtered", &transcript, &reason, Some(false));
-        return;
-    }
-    let instruction = if verdict.instruction.trim().is_empty() {
-        transcript.clone()
+        emit_log_safe(app, &format!("[语音] 判定有效：{}", instruction));
+        instruction
     } else {
-        verdict.instruction.trim().to_string()
+        emit_log_safe(
+            app,
+            &format!("[语音] 判定 AI 已关闭，直接采用转写：{}", transcript),
+        );
+        transcript.clone()
     };
-    emit_log_safe(app, &format!("[语音] 判定有效：{}", instruction));
 
     if let Some(handle) = crate::state::active_run_handle(app) {
         if !handle.allow_pause {
@@ -725,7 +747,10 @@ async fn run_voice_loop(
     audio_rx: &mut mpsc::UnboundedReceiver<Vec<f32>>,
     sample_rate: u32,
 ) -> Result<(), String> {
-    let http = api::build_http_client(&cfg.judge)?;
+    let http = match cfg.judge.as_ref() {
+        Some(judge) => Some(api::build_http_client(judge)?),
+        None => None,
+    };
     let asr_client = reqwest::Client::builder()
         .user_agent("QSai-Desktop-Automation/2.0")
         .connect_timeout(Duration::from_secs(10))

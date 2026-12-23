@@ -96,8 +96,10 @@ const voiceDetailEl = $("voiceDetail");
 const voiceFormErrorEl = $("voiceFormError");
 const voiceFormErrorText = $("voiceFormErrorText");
 const vsAsrProvider = $("vsAsrProvider");
+const vsJudgeEnabled = $("vsJudgeEnabled");
 const vsJudgeProvider = $("vsJudgeProvider");
 const vsJudgeModel = $("vsJudgeModel");
+const vsJudgeHint = $("vsJudgeHint");
 const btnSaveVoice = $("btnSaveVoice");
 const zoneTop = $("zoneTop");
 const execView = $("execView");
@@ -273,6 +275,11 @@ function collectHitRects() {
   }
   // 只有实际可见的控件进入窗口区域：顶栏空白与状态点、关闭的二级窗口、
   // 以及对话框以外的区域都不拦截鼠标，点击由系统原生穿透到下层应用。
+  // 二级窗口打开时整块工作区接收点击，使点击窗口外的空白区域也能关闭窗口。
+  if (hudDialogOpen()) {
+    const r = rectPayload(document.body);
+    if (r) rects.push(r);
+  }
   return rects;
 }
 
@@ -1328,6 +1335,17 @@ function fillVoiceJudgeModels(p, desired) {
   }
 }
 
+function syncVoiceJudgeControls() {
+  const enabled = vsJudgeEnabled ? vsJudgeEnabled.checked : true;
+  if (vsJudgeProvider) vsJudgeProvider.disabled = !enabled;
+  if (vsJudgeModel) vsJudgeModel.disabled = !enabled;
+  if (vsJudgeHint) {
+    vsJudgeHint.textContent = enabled
+      ? "每说一段话先由 DeepSeek 转成文字，再交给该模型判断是否有价值；胡言乱语和语气词会被过滤。"
+      : "判定 AI 已关闭：DeepSeek 转写文字将直接作为语音指令使用，不再过滤语气词或胡言乱语。";
+  }
+}
+
 function renderVoiceForm(force) {
   if (!providersView || !vsAsrProvider) return;
   if (!force && voiceDirty) return;
@@ -1350,12 +1368,15 @@ function renderVoiceForm(force) {
         ? providersView.active_model || ""
         : "";
   fillVoiceJudgeModels(jp, desiredModel);
+  if (vsJudgeEnabled) vsJudgeEnabled.checked = v.judge_enabled !== false;
+  syncVoiceJudgeControls();
   voiceDirty = false;
   setAlert(voiceFormErrorEl, voiceFormErrorText, "");
 }
 
 function readVoiceForm() {
   const asr_provider = vsAsrProvider ? vsAsrProvider.value : "";
+  const judge_enabled = vsJudgeEnabled ? vsJudgeEnabled.checked : true;
   const judge_provider = vsJudgeProvider ? vsJudgeProvider.value : "";
   const judge_model = vsJudgeModel ? vsJudgeModel.value : "";
   if (!asr_provider) {
@@ -1363,8 +1384,8 @@ function readVoiceForm() {
       "语音识别仅支持 DeepSeek 官方接口：请先在“模型与提供商”中添加 API Base 指向 api.deepseek.com 且已填写 API 密钥的提供商"
     );
   }
-  if (!judge_provider || !judge_model) throw new Error("请选择判定 AI 的提供商和模型");
-  return { asr_provider, judge_provider, judge_model };
+  if (judge_enabled && (!judge_provider || !judge_model)) throw new Error("请选择判定 AI 的提供商和模型");
+  return { judge_enabled, asr_provider, judge_provider, judge_model };
 }
 
 async function saveVoiceForm() {
@@ -2793,6 +2814,12 @@ function bindEvents() {
   btnSaveRuntime.addEventListener("click", saveRuntimeForm);
 
   if (vsAsrProvider) vsAsrProvider.addEventListener("change", allowVoiceJudgeInputs);
+  if (vsJudgeEnabled) {
+    vsJudgeEnabled.addEventListener("change", () => {
+      syncVoiceJudgeControls();
+      allowVoiceJudgeInputs();
+    });
+  }
   if (vsJudgeProvider) {
     vsJudgeProvider.addEventListener("change", () => {
       const p = providersView && (providersView.providers || []).find((x) => x.id === vsJudgeProvider.value);

@@ -14,6 +14,7 @@
     "keep_think": false
   },
   "voice": {
+    "judge_enabled": true,
     "asr_provider": "deepseek",
     "judge_provider": "deepseek",
     "judge_model": "deepseek-flash"

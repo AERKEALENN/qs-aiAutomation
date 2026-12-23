@@ -461,6 +461,13 @@
                   </span>
                   <span class="ui-field__hint">仅列出 API Base 指向 api.deepseek.com 的提供商（语音识别固定调用 DeepSeek 官方 /v1/tools/asr 并复用其 API 密钥）；其他模型提供商没有该接口，已自动排除。</span>
                 </label>
+                <div class="runtime-switches voice-wide voice-judge-toggle">
+                  <label class="ui-switch runtime-switch">
+                    <input id="vsJudgeEnabled" class="ui-switch__input" type="checkbox" checked />
+                    <span class="ui-switch__track"></span>
+                    <span class="ui-choice__text">启用判定 AI 过滤（关闭后直接采用转写文本）</span>
+                  </label>
+                </div>
                 <label class="ui-field">
                   <span class="ui-field__label">判定 AI 提供商（独立于任务模型）</span>
                   <span class="ui-select">
@@ -472,7 +479,7 @@
                   <span class="ui-select">
                     <select id="vsJudgeModel" class="ui-select__control"></select>
                   </span>
-                  <span class="ui-field__hint">每说一段话先由 DeepSeek 转成文字，再交给该模型判断是否有价值；胡言乱语和语气词会被过滤。</span>
+                  <span id="vsJudgeHint" class="ui-field__hint">每说一段话先由 DeepSeek 转成文字，再交给该模型判断是否有价值；胡言乱语和语气词会被过滤。</span>
                 </label>
               </div>
               <p class="runtime-note">

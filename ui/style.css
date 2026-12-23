@@ -848,6 +848,10 @@ body.is-bar-tucked .voice-panel {
   grid-column: 1 / -1;
 }
 
+.voice-judge-toggle {
+  margin-top: 0;
+}
+
 /* ── 二级窗口：任务 / 运行 / 设置 ───────────────────────── */
 
 /* 不使用整屏半透明遮罩与背景模糊，屏幕其余部分始终清晰可见。 */
