@@ -408,6 +408,8 @@ pub fn run() {
 
             // 无边框半透明分区 HUD：铺满主屏工作区，仅可见分区接收鼠标，启动隐藏后再显示避免闪位。
             dock::init_main_window(app.handle());
+            // 语音字幕独立为点击穿透的小浮层窗口：主窗口受 SetWindowRgn 裁剪无法显示非点击区域。
+            dock::init_voice_overlay(app.handle());
 
             let app_handle = app.handle().clone();
             start_global_watcher(app_handle.clone());
@@ -447,6 +449,7 @@ pub fn run() {
             dock::sync_hud_regions,
             dock::set_hud_compact,
             dock::set_hud_interactive,
+            dock::set_voice_overlay,
             dock::close_app
         ])
         .run(tauri::generate_context!())

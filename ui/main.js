@@ -158,6 +158,9 @@ let voiceDirty = false;
 let voiceActive = false;
 let voiceHold = false;
 let voiceHoldTimer = null;
+/// 语音字幕独立浮层上一次同步的可见状态与内容指纹，避免重复通知后端。
+let voiceOverlayShown = false;
+let voiceOverlayKey = "";
 /// 任务刚结束、前端 run-state 尚未消化时到达的语音指令：等界面回到空闲立即启动。
 let pendingVoiceInstruction = "";
 let lastExecutedInstruction = "";
@@ -321,6 +324,7 @@ function cancelBarCollapseAnim() {
     zoneTop.style.removeProperty("--bar-collapse-sy");
     zoneTop.style.removeProperty("--bar-collapse-ty");
   }
+  syncVoiceOverlay();
 }
 
 /// 取消正在进行的“蓝线展开成顶栏”动画并清理临时状态。
@@ -336,6 +340,7 @@ function cancelBarExpandAnim() {
     zoneTop.style.removeProperty("--bar-expand-sy");
     zoneTop.style.removeProperty("--bar-expand-ty");
   }
+  syncVoiceOverlay();
 }
 
 function cancelBarAnims() {
@@ -409,6 +414,7 @@ function restoreHudWindowStep() {
       windowCompact = false;
     }
     document.body.classList.remove("is-bar-collapsed");
+    syncVoiceOverlay();
     await tauriInvoke("sync_hud_regions", hudLayoutPayload());
   });
 }
@@ -422,6 +428,7 @@ function finishBarCollapse() {
     return;
   }
   document.body.classList.add("is-bar-collapsed");
+  syncVoiceOverlay();
   if (!tauriInvoke) return;
   runHudWindowStep(async () => {
     if (!barCollapsed) return;
@@ -458,6 +465,7 @@ function startBarCollapse() {
   void zoneTop.offsetWidth;
   barCollapsePayload = animPayload;
   document.body.classList.add("is-bar-collapsing");
+  syncVoiceOverlay();
   runHudWindowStep(() => tauriInvoke("sync_hud_regions", animPayload));
   barCollapseAnimTimer = setTimeout(finishBarCollapse, BAR_COLLAPSE_ANIM_MS);
 }
@@ -517,6 +525,7 @@ function setBarCollapsed(collapsed) {
       }
       if (barCollapsed) return;
       document.body.classList.remove("is-bar-collapsed");
+      syncVoiceOverlay();
       const payload = hudLayoutPayload();
       const animating = animateExpand && startBarExpand(payload);
       const toSync = animating && barExpandPayload ? barExpandPayload : payload;
@@ -569,6 +578,7 @@ function syncHudInteraction() {
 
 function syncHitRegions() {
   if (!tauriInvoke) return;
+  syncVoiceOverlay();
   runHudWindowStep(() => tauriInvoke("sync_hud_regions", hudLayoutPayload()));
 }
 
@@ -839,6 +849,7 @@ function setRunningUI(isRunning, kind) {
   }
   if (isRunning) clearFinishAnimation();
   if (voiceHint) voiceHint.textContent = running ? "任务运行中" : "空闲";
+  syncVoiceOverlay();
   updateBarAutoCollapse();
   updateButtons();
 }
@@ -887,6 +898,7 @@ function finishRunUI(state, message) {
     // 任务结束不关闭语音：监听保持开启，随时可以再说一条指令直接启动新任务。
     if (voiceStatusEl) voiceStatusEl.textContent = "语音监听中";
     if (voiceHint) voiceHint.textContent = "空闲";
+    syncVoiceOverlay();
   }
   updateBarAutoCollapse();
   updateButtons();
@@ -1104,6 +1116,36 @@ function setVoiceButtonState(active) {
   btnVoice.setAttribute("aria-label", active ? "关闭语音实时操作" : "开启语音实时操作");
 }
 
+/// 将主窗口计算的语音字幕内容同步到独立点击穿透浮层窗口；不可见时隐藏浮层。
+function syncVoiceOverlay() {
+  if (!tauriInvoke || !voicePanel) return;
+  const cls = document.body.classList;
+  const hiddenByBar =
+    barCollapsed ||
+    windowCompact ||
+    cls.contains("is-bar-collapsed") ||
+    cls.contains("is-bar-tucked") ||
+    cls.contains("is-bar-collapsing") ||
+    cls.contains("is-bar-expanding");
+  const visible = !!voiceActive && !voicePanel.classList.contains("hidden") && !hiddenByBar;
+  if (!visible && !voiceOverlayShown) return;
+  const payload = {
+    visible,
+    tone: voicePanel.dataset.tone || "",
+    status: voiceStatusEl ? voiceStatusEl.textContent || "" : "",
+    hint: voiceHint ? voiceHint.textContent || "" : "",
+    text: voiceTextEl ? voiceTextEl.textContent || "" : "",
+    detail: voiceDetailEl ? voiceDetailEl.textContent || "" : "",
+  };
+  const key = JSON.stringify(payload);
+  if (key === voiceOverlayKey) return;
+  voiceOverlayKey = key;
+  voiceOverlayShown = visible;
+  tauriInvoke("set_voice_overlay", payload).catch((e) => {
+    console.warn("set_voice_overlay failed:", e);
+  });
+}
+
 function handleVoiceState(payload) {
   const p = payload || {};
   const active = !!p.active;
@@ -1122,6 +1164,7 @@ function handleVoiceState(payload) {
     if (voiceTextEl) voiceTextEl.textContent = "";
     if (voiceDetailEl) voiceDetailEl.textContent = "";
     updateBarAutoCollapse();
+    syncVoiceOverlay();
     scheduleHitSync();
     return;
   }
@@ -1180,6 +1223,8 @@ function handleVoiceState(payload) {
         delete voicePanel.dataset.tone;
       }
       updateBarAutoCollapse();
+      syncVoiceOverlay();
+      scheduleHitSync();
     }, 2800);
   } else if (phase === "idle") {
     clearVoiceHoldTimer();
@@ -1190,6 +1235,7 @@ function handleVoiceState(payload) {
     }
     updateBarAutoCollapse();
   }
+  syncVoiceOverlay();
   scheduleHitSync();
 }
 

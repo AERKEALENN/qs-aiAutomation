@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>QSai 语音字幕</title>
+    <script>
+      /* 深浅跟随系统：在首屏 CSS 应用前先设置主题，避免闪烁 */
+      (function () {
+        var mq = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)");
+        if (mq && mq.matches) {
+          document.documentElement.setAttribute("data-ui-theme", "dark");
+        }
+      })();
+    </script>
+    <link rel="stylesheet" href="aerkealenn-ui/ui.core.css" />
+    <link rel="stylesheet" href="style.css" />
+    <style>
+      /* 独立字幕浮层窗口：窗口本身透明且点击穿透，只显示顶栏下方的语音字幕条 */
+      html,
+      body {
+        background: transparent !important;
+        overflow: hidden;
+      }
+
+      .voice-panel {
+        top: 0;
+        max-height: 280px;
+        overflow: hidden;
+      }
+    </style>
+  </head>
+  <body>
+    <section id="voicePanel" class="hud-zone voice-panel" aria-live="polite" aria-label="语音实时操作">
+      <div class="voice-head">
+        <span class="voice-dot" aria-hidden="true"></span>
+        <span id="voiceStatus" class="voice-status">语音监听中</span>
+        <span id="voiceHint" class="voice-hint"></span>
+      </div>
+      <p id="voiceText" class="voice-text"></p>
+      <p id="voiceDetail" class="voice-detail"></p>
+    </section>
+    <script src="voice.js"></script>
+  </body>
+</html>

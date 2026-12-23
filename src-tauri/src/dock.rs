@@ -17,12 +17,18 @@ const HUD_INITIAL_BAR_WIDTH: f64 = 320.0;
 /// 顶栏收起后蓝色细线窗口的尺寸（逻辑像素，与 ui/style.css 的 .hud-top-line 一致）。
 const HUD_LINE_W: f64 = 200.0;
 const HUD_LINE_H: f64 = 2.0;
+/// 语音字幕独立浮层窗口的尺寸与垂直偏移（逻辑像素，与 ui/style.css 的 .voice-panel 对齐）。
+const VOICE_OVERLAY_W: f64 = 560.0;
+const VOICE_OVERLAY_H: f64 = 300.0;
+const VOICE_OVERLAY_TOP: f64 = 132.0;
 
 /// 临时最小化标志：仅当模型动作同时覆盖屏幕左右两侧时短暂置位，
 /// 防止“禁止最小化”守护逻辑误恢复窗口。
 static TEMP_MINIMIZE: AtomicBool = AtomicBool::new(false);
 /// 主窗口 HWND（isize），用于不抢焦点、不被系统最小化，以及本程序截图时临时排除 HUD。
 static OUR_HWND: AtomicIsize = AtomicIsize::new(0);
+/// 语音字幕浮层 HWND（isize），截图时同样需要临时排除。
+static VOICE_HWND: AtomicIsize = AtomicIsize::new(0);
 /// 最近一个非本程序的顶层前台窗口（isize），用于把焦点还给被操作的应用。
 static LAST_FOREGROUND: AtomicIsize = AtomicIsize::new(0);
 /// 鼠标是否靠近屏幕上方中央的顶栏唤出区（用于顶栏自动收起/展开）。
@@ -485,32 +491,41 @@ pub fn sync_hud_regions(
 /// 本程序自己截图期间的临时保护：Drop 时恢复 `WDA_NONE`，窗口重新对截屏可见。
 pub struct OwnCaptureGuard {
     #[cfg(windows)]
-    hwnd: isize,
+    hwnds: [isize; 2],
     #[cfg(windows)]
-    restore: bool,
+    restore: [bool; 2],
 }
 
 #[cfg(windows)]
 impl Drop for OwnCaptureGuard {
     fn drop(&mut self) {
-        if !self.restore {
-            return;
-        }
         use windows::Win32::Foundation::HWND;
         use windows::Win32::Graphics::Dwm::DwmFlush;
         use windows::Win32::UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WDA_NONE};
-        unsafe {
-            let _ = SetWindowDisplayAffinity(HWND(self.hwnd as *mut core::ffi::c_void), WDA_NONE);
+        let mut any = false;
+        for i in 0..self.hwnds.len() {
+            if !self.restore[i] || self.hwnds[i] == 0 {
+                continue;
+            }
+            unsafe {
+                let _ = SetWindowDisplayAffinity(
+                    HWND(self.hwnds[i] as *mut core::ffi::c_void),
+                    WDA_NONE,
+                );
+            }
+            any = true;
+        }
+        if any {
             // 等一帧让 DWM 恢复窗口显示，之后其他截图软件立刻就能截到界面。
-            let _ = DwmFlush();
+            let _ = unsafe { DwmFlush() };
         }
     }
 }
 
-/// 在 `screen::capture_screen()` 截图前调用：仅在这几毫秒内把主窗口标记为
-/// `WDA_EXCLUDEFROMCAPTURE`（旧系统回退 `WDA_MONITOR`），使本程序自己的截图
-/// 不包含 HUD；截图结束后立即恢复 `WDA_NONE`。窗口在屏幕上从不隐藏、不闪烁，
-/// 其他截图软件、录屏和远程控制软件平时都能正常截到完整界面。
+/// 在 `screen::capture_screen()` 截图前调用：仅在这几毫秒内把主窗口与语音字幕浮层标记为
+/// `WDA_EXCLUDEFROMCAPTURE`（旧系统回退 `WDA_MONITOR`），使本程序自己的截图不包含 HUD；
+/// 截图结束后立即恢复 `WDA_NONE`。窗口在屏幕上从不隐藏、不闪烁，其他截图软件、录屏和
+/// 远程控制软件平时都能正常截到完整界面。
 pub fn exclude_hud_from_own_capture() -> OwnCaptureGuard {
     #[cfg(windows)]
     {
@@ -519,27 +534,26 @@ pub fn exclude_hud_from_own_capture() -> OwnCaptureGuard {
         use windows::Win32::UI::WindowsAndMessaging::{
             SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_MONITOR,
         };
-        let raw = our_hwnd();
-        if raw == 0 {
-            return OwnCaptureGuard {
-                hwnd: 0,
-                restore: false,
-            };
+        let raws = [our_hwnd(), VOICE_HWND.load(Ordering::SeqCst)];
+        let mut restore = [false; 2];
+        let mut any = false;
+        for i in 0..raws.len() {
+            if raws[i] == 0 {
+                continue;
+            }
+            let hwnd = HWND(raws[i] as *mut core::ffi::c_void);
+            let set = unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) }.is_ok()
+                || unsafe { SetWindowDisplayAffinity(hwnd, WDA_MONITOR) }.is_ok();
+            restore[i] = set;
+            any |= set;
         }
-        let hwnd = HWND(raw as *mut core::ffi::c_void);
-        let set = unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) }.is_ok()
-            || unsafe { SetWindowDisplayAffinity(hwnd, WDA_MONITOR) }.is_ok();
-        if !set {
-            return OwnCaptureGuard {
-                hwnd: raw,
-                restore: false,
-            };
+        if any {
+            // 等一帧，确保 DWM 合成已排除 HUD 窗口后再执行 BitBlt。
+            let _ = unsafe { DwmFlush() };
         }
-        // 等一帧，确保 DWM 合成已排除主窗口后再执行 BitBlt。
-        let _ = unsafe { DwmFlush() };
         OwnCaptureGuard {
-            hwnd: raw,
-            restore: true,
+            hwnds: raws,
+            restore,
         }
     }
     #[cfg(not(windows))]
@@ -1094,6 +1108,82 @@ pub fn init_main_window(app: &AppHandle) {
     }
 }
 
+/// 语音字幕浮层的位置与缩放：位于屏幕上方居中、顶栏下方，宽度 560 逻辑像素。
+fn voice_overlay_scale(app: &AppHandle, window: &WebviewWindow) -> f64 {
+    if let Some(st) = app.try_state::<DockState>() {
+        let g = st.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if g.scale.is_finite() && g.scale > 0.0 {
+            return g.scale;
+        }
+    }
+    monitor_scale(window)
+}
+
+fn position_voice_overlay(app: &AppHandle, window: &WebviewWindow) {
+    let work = work_area();
+    let scale = voice_overlay_scale(app, window);
+    let w = (VOICE_OVERLAY_W * scale).round().max(1.0) as i32;
+    let h = (VOICE_OVERLAY_H * scale).round().max(1.0) as i32;
+    let work_w = (work.2 - work.0).max(1);
+    let x = work.0 + (work_w - w) / 2;
+    let y = work.1 + (VOICE_OVERLAY_TOP * scale).round() as i32;
+    set_window_bounds(window, x, y, w, h);
+}
+
+/// 初始化语音字幕独立浮层窗口：完全点击穿透、不抢焦点，平时隐藏。
+/// 主窗口使用 `SetWindowRgn` 只保留可点击区域，因此非点击的语音字幕不能画在主窗口里。
+pub fn init_voice_overlay(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("voice") else {
+        return;
+    };
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        VOICE_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
+    }
+    set_no_activate(&window, true);
+    let _ = window.set_ignore_cursor_events(true);
+    position_voice_overlay(app, &window);
+    let _ = window.hide();
+}
+
+/// 前端同步语音字幕内容并显示/隐藏字幕浮层窗口（窗口本身始终点击穿透）。
+#[tauri::command]
+pub fn set_voice_overlay(
+    app: AppHandle,
+    visible: bool,
+    tone: String,
+    status: String,
+    hint: String,
+    text: String,
+    detail: String,
+) -> Result<(), String> {
+    let Some(window) = app.get_webview_window("voice") else {
+        return Ok(());
+    };
+    let payload = serde_json::json!({
+        "visible": visible,
+        "tone": tone,
+        "status": status,
+        "hint": hint,
+        "text": text,
+        "detail": detail,
+    });
+    let _ = window.emit("voice-overlay", payload);
+    if visible {
+        position_voice_overlay(&app, &window);
+        set_no_activate(&window, true);
+        let _ = window.set_ignore_cursor_events(true);
+        window
+            .show()
+            .map_err(|e| format!("显示语音字幕浮层失败：{}", e))?;
+    } else {
+        window
+            .hide()
+            .map_err(|e| format!("隐藏语音字幕浮层失败：{}", e))?;
+    }
+    Ok(())
+}
+
 /// 强制恢复工作区铺满并应用当前窗口区域（从临时最小化恢复后调用）。
 /// 若此时顶栏处于收起态，则保持 200×2 细线小窗，不把整屏透明窗口重新铺开。
 pub fn reapply(app: &AppHandle) {
@@ -1157,9 +1247,15 @@ pub fn sync_display_work_area(app: &AppHandle) {
                 }
                 apply_hud_window_mode(&w, work, scale, true);
             }
+            if let Some(v) = app2.get_webview_window("voice") {
+                position_voice_overlay(&app2, &v);
+            }
         });
     } else {
         reapply(app);
+        if let Some(v) = app.get_webview_window("voice") {
+            position_voice_overlay(app, &v);
+        }
         let _ = app.emit("hud-layout-refresh", serde_json::json!({}));
     }
 }
@@ -1263,6 +1359,10 @@ pub fn close_app(app: AppHandle) {
         crate::state::trigger_stop(&app, "关闭窗口");
     }
     crate::cursor::set_ai_cursor(false);
+    // 语音字幕浮层是独立窗口，一并关闭后主窗口关闭才能正常退出进程。
+    if let Some(voice) = app.get_webview_window("voice") {
+        let _ = voice.close();
+    }
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.close();
     }

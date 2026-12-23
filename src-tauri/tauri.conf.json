@@ -26,6 +26,23 @@
         "visible": false,
         "center": false,
         "minimizable": false
+      },
+      {
+        "label": "voice",
+        "title": "QSai 语音字幕",
+        "url": "voice.html",
+        "width": 560,
+        "height": 300,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false,
+        "center": false
       }
     ],
     "security": {
