@@ -13,11 +13,14 @@ static AI_CURSOR_ACTIVE: AtomicBool = AtomicBool::new(false);
 static CURSOR_LOCK: Mutex<()> = Mutex::new(());
 /// AI 光标启用前的系统指针阴影开关：0=原本关闭，1=原本开启，2=未知/未保存。
 /// AI 蓝色光标运行期间临时关闭系统“鼠标指针阴影”，停止/恢复原光标时再还原用户原来的设置。
+#[cfg_attr(not(windows), allow(dead_code))]
 static AI_SHADOW_SAVED: AtomicU8 = AtomicU8::new(2);
 
 /// 由 `ui` 同款图标生成的 Windows 光标文件，包含 32/48/64 像素三种尺寸。
+#[cfg_attr(not(windows), allow(dead_code))]
 const AI_CURSOR_BYTES: &[u8] = include_bytes!("../assets/ai-cursor.cur");
 
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct CurEntry {
     width: u32,
@@ -29,6 +32,7 @@ struct CurEntry {
 }
 
 /// 解析 .cur：ICONDIR + 多个 ICONDIRENTRY（热点在目录项中）。
+#[cfg_attr(not(windows), allow(dead_code))]
 fn parse_cur(data: &[u8]) -> Option<Vec<CurEntry>> {
     if data.len() < 6 {
         return None;
@@ -70,6 +74,7 @@ fn parse_cur(data: &[u8]) -> Option<Vec<CurEntry>> {
 }
 
 /// 选择与当前系统光标尺寸最接近的一档，避免缩放发虚。
+#[cfg_attr(not(windows), allow(dead_code))]
 fn choose_entry(entries: &[CurEntry], desired: u32) -> Option<CurEntry> {
     entries
         .iter()
@@ -79,6 +84,7 @@ fn choose_entry(entries: &[CurEntry], desired: u32) -> Option<CurEntry> {
 
 /// `CreateIconFromResourceEx` 的 RT_CURSOR 资源格式以 LOCALHEADER（热点 x、y）开头，
 /// 随后是 .cur 中的 DIB 数据。
+#[cfg_attr(not(windows), allow(dead_code))]
 fn cursor_bits(data: &[u8], entry: &CurEntry) -> Vec<u8> {
     let mut bits = Vec::with_capacity(4 + entry.size);
     bits.extend_from_slice(&entry.hotspot_x.to_le_bytes());

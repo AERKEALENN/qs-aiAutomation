@@ -11,14 +11,17 @@ use std::time::{Duration, Instant};
 use tauri::AppHandle;
 use tokio_util::sync::CancellationToken;
 
+#[cfg(windows)]
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
     ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HDC, HGDIOBJ,
     SRCCOPY,
 };
+#[cfg(windows)]
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
     GetSystemMetrics, SetProcessDPIAware, SM_CXSCREEN, SM_CYSCREEN,
 };
@@ -32,6 +35,7 @@ pub const HIST_AGE_QUALITY: u8 = 40;
 
 /// Windows DPI 感知：让截图坐标与鼠标坐标处于同一物理像素坐标系。
 /// 必须在创建任何窗口/截图之前调用。
+#[cfg(windows)]
 pub fn init_dpi_awareness() {
     unsafe {
         if SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2).is_err() {
@@ -40,8 +44,20 @@ pub fn init_dpi_awareness() {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub fn init_dpi_awareness() {}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+pub fn init_dpi_awareness() {}
+
+#[cfg(windows)]
 pub fn screen_size() -> (i32, i32) {
     unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) }
+}
+
+#[cfg(target_os = "linux")]
+pub fn screen_size() -> (i32, i32) {
+    crate::x11::screen_size()
 }
 
 /// 串行化本进程截图，避免等待稳定轮询与正式截图互相重叠。
@@ -63,6 +79,7 @@ fn capture_screen_keeping_hud() -> Result<RgbImage, String> {
     capture_screen_inner()
 }
 
+#[cfg(windows)]
 fn capture_screen_inner() -> Result<RgbImage, String> {
     let (w, h) = screen_size();
     if w <= 0 || h <= 0 {
@@ -137,6 +154,12 @@ fn capture_screen_inner() -> Result<RgbImage, String> {
         }
         RgbImage::from_raw(w as u32, h as u32, rgb).ok_or_else(|| "构建 RGB 图像失败".to_string())
     }
+}
+
+/// Linux X11：通过 XGetImage 读取主屏根窗口像素。
+#[cfg(target_os = "linux")]
+fn capture_screen_inner() -> Result<RgbImage, String> {
+    crate::x11::capture_root()
 }
 
 /// 截图按 `scale` 缩放后发给模型的实际像素尺寸（与 `resize_image` 完全一致）。

@@ -361,10 +361,44 @@ pub fn find_base_dir() -> PathBuf {
             }
         }
     }
+    #[cfg(target_os = "linux")]
+    {
+        // Linux 系统级安装（如 /usr/bin）目录不可写：回退到 XDG 配置目录。
+        let exe_dir = env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+        let writable = exe_dir.as_deref().map(dir_is_writable).unwrap_or(false);
+        if !writable {
+            if let Some(xdg) = env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+                return PathBuf::from(xdg).join("qsai-desktop-automation");
+            }
+            if let Some(home) = env::var_os("HOME").filter(|v| !v.is_empty()) {
+                return PathBuf::from(home)
+                    .join(".config")
+                    .join("qsai-desktop-automation");
+            }
+        }
+    }
     starts
         .into_iter()
         .next()
         .unwrap_or_else(|| PathBuf::from("."))
+}
+
+#[cfg(target_os = "linux")]
+fn dir_is_writable(dir: &Path) -> bool {
+    let probe = dir.join(format!(".qsai-write-test-{}", std::process::id()));
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+    {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
 }
 
 /// OpenCode 兼容网关判定：自定义添加的 API Base 只要包含 `opencode`（不区分大小写），

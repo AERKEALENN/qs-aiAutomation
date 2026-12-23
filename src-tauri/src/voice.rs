@@ -157,39 +157,80 @@ pub fn emit_voice_state(
 
 fn build_input_stream(tx: mpsc::UnboundedSender<Vec<f32>>) -> Result<(cpal::Stream, u32), String> {
     let host = cpal::default_host();
-    let device = host
-        .default_input_device()
-        .ok_or_else(|| "未找到可用的麦克风输入设备".to_string())?;
-    let supported = device
-        .default_input_config()
-        .map_err(|e| format!("读取麦克风默认配置失败：{}", e))?;
-    let sample_rate = supported.sample_rate();
-    if sample_rate == 0 {
-        return Err("麦克风采样率无效".to_string());
+    let mut devices: Vec<cpal::Device> = Vec::new();
+    if let Some(dev) = host.default_input_device() {
+        devices.push(dev);
     }
-    let channels = supported.channels() as usize;
-    if channels == 0 {
-        return Err("麦克风声道数无效".to_string());
+    if let Ok(list) = host.input_devices() {
+        for dev in list {
+            devices.push(dev);
+        }
     }
-    let format = supported.sample_format();
-    let stream_config: cpal::StreamConfig = supported.into();
-    let err_fn = |err: cpal::Error| {
-        eprintln!("[语音] 麦克风流错误：{}", err);
-    };
-    let stream_res: Result<cpal::Stream, cpal::Error> = match format {
-        SampleFormat::F32 => build_typed::<f32>(&device, &stream_config, channels, tx, err_fn),
-        SampleFormat::I16 => build_typed::<i16>(&device, &stream_config, channels, tx, err_fn),
-        SampleFormat::I32 => build_typed::<i32>(&device, &stream_config, channels, tx, err_fn),
-        SampleFormat::I8 => build_typed::<i8>(&device, &stream_config, channels, tx, err_fn),
-        SampleFormat::U16 => build_typed::<u16>(&device, &stream_config, channels, tx, err_fn),
-        SampleFormat::U8 => build_typed::<u8>(&device, &stream_config, channels, tx, err_fn),
-        other => return Err(format!("不支持的麦克风采样格式：{:?}", other)),
-    };
-    let stream = stream_res.map_err(|e| format!("创建麦克风输入流失败：{}", e))?;
-    stream
-        .play()
-        .map_err(|e| format!("启动麦克风采集失败：{}", e))?;
-    Ok((stream, sample_rate))
+    if devices.is_empty() {
+        return Err("未找到可用的麦克风输入设备".to_string());
+    }
+    let mut last_err = "读取麦克风默认配置失败".to_string();
+    for device in devices {
+        let supported = match device.default_input_config() {
+            Ok(c) => c,
+            Err(e) => {
+                last_err = format!("读取麦克风默认配置失败：{}", e);
+                continue;
+            }
+        };
+        let sample_rate = supported.sample_rate();
+        if sample_rate == 0 {
+            last_err = "麦克风采样率无效".to_string();
+            continue;
+        }
+        let channels = supported.channels() as usize;
+        if channels == 0 {
+            last_err = "麦克风声道数无效".to_string();
+            continue;
+        }
+        let format = supported.sample_format();
+        let stream_config: cpal::StreamConfig = supported.into();
+        let err_fn = |err: cpal::Error| {
+            eprintln!("[语音] 麦克风流错误：{}", err);
+        };
+        let stream_res: Result<cpal::Stream, cpal::Error> = match format {
+            SampleFormat::F32 => {
+                build_typed::<f32>(&device, &stream_config, channels, tx.clone(), err_fn)
+            }
+            SampleFormat::I16 => {
+                build_typed::<i16>(&device, &stream_config, channels, tx.clone(), err_fn)
+            }
+            SampleFormat::I32 => {
+                build_typed::<i32>(&device, &stream_config, channels, tx.clone(), err_fn)
+            }
+            SampleFormat::I8 => {
+                build_typed::<i8>(&device, &stream_config, channels, tx.clone(), err_fn)
+            }
+            SampleFormat::U16 => {
+                build_typed::<u16>(&device, &stream_config, channels, tx.clone(), err_fn)
+            }
+            SampleFormat::U8 => {
+                build_typed::<u8>(&device, &stream_config, channels, tx.clone(), err_fn)
+            }
+            other => {
+                last_err = format!("不支持的麦克风采样格式：{:?}", other);
+                continue;
+            }
+        };
+        let stream = match stream_res {
+            Ok(s) => s,
+            Err(e) => {
+                last_err = format!("创建麦克风输入流失败：{}", e);
+                continue;
+            }
+        };
+        if let Err(e) = stream.play() {
+            last_err = format!("启动麦克风采集失败：{}", e);
+            continue;
+        }
+        return Ok((stream, sample_rate));
+    }
+    Err(last_err)
 }
 
 fn build_typed<T>(

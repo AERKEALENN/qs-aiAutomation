@@ -10,6 +10,8 @@ mod providers;
 mod screen;
 mod state;
 mod voice;
+#[cfg(target_os = "linux")]
+mod x11;
 
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};

@@ -1,6 +1,6 @@
 # SKILL.md
 
-基于视觉大模型的 Windows 桌面自动化工具（Rust + Tauri）。模型直接看截图定位坐标，用自然语言指令完成多步骤桌面操作，支持 DeepSeek-V4.1-Flash / OpenAI GPT-6 / Anthropic Claude 5.5 / Google Gemini 4/3.8 / 通义千问 Qwen3-VL、Qwen3.8 / 智谱 GLM-V / Kimi K2.6、K2.5 / 豆包 Seed / UI-TARS 1.5、2 / Holo2 / UI-Venus-2 / GUI-Owl 1.5 / MAI-UI / Ling-3.0 等。
+基于视觉大模型的 Windows / Linux（X11）桌面自动化工具（Rust + Tauri）。模型直接看截图定位坐标，用自然语言指令完成多步骤桌面操作，支持 DeepSeek-V4.1-Flash / OpenAI GPT-6 / Anthropic Claude 5.5 / Google Gemini 4/3.8 / 通义千问 Qwen3-VL、Qwen3.8 / 智谱 GLM-V / Kimi K2.6、K2.5 / 豆包 Seed / UI-TARS 1.5、2 / Holo2 / UI-Venus-2 / GUI-Owl 1.5 / MAI-UI / Ling-3.0 等。
 
 ## 运行方式
 
@@ -10,11 +10,16 @@ cargo tauri dev
 
 # 构建可执行文件
 cargo tauri build --no-bundle
-# 产物：src-tauri/target/release/qsai-desktop-automation.exe
+# Windows 产物：src-tauri/target/release/qsai-desktop-automation.exe
+# Linux 产物：  src-tauri/target/release/qsai-desktop-automation
 
 # 运行测试
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
+
+Linux 需要 X11/Xorg 会话（不支持原生 Wayland）与桌面合成器；Debian/Ubuntu 构建依赖：
+`sudo apt install build-essential curl wget file pkg-config libssl-dev libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-dev libxdo-dev libayatana-appindicator3-dev libasound2-dev`。
+Linux 键鼠/截图/HUD 区域/剪贴板分别使用 XTest/XGetImage/XShape/CLIPBOARD（内置 x11rb，无需 xdotool/xclip）；`open_app` 使用 PATH、`.desktop` 与 `gio`/`xdg-open`；Linux 暂不替换系统光标，保持桌面原光标。
 
 界面操作：
 
@@ -30,22 +35,22 @@ cargo test --manifest-path src-tauri/Cargo.toml
   - “语音模式”页签：选择 DeepSeek 语音识别复用的提供商（仅列出 API Base 指向 `api.deepseek.com` 的提供商，调用官方 `/v1/tools/asr`，密钥复用且不回显）；可开关判定 AI 过滤，开启时选择独立的判定 AI 提供商/模型，关闭时经本地语气词过滤后的文字直接作为指令使用
 - **语音实时操作**：顶栏麦克风按钮开启/关闭（空闲与运行中均可开启；收起为蓝线时轻微呼吸提示）。16kHz 单声道采集 + 能量 VAD 分段；说话中每约 2.4 秒把当前段上传 DeepSeek ASR 获取增量实时字幕，停顿约 0.7 秒后整段定稿；每段文字先用本地规则自动过滤语气词/口头禅（如“嗯、啊、呃、那个、就是、然后”及英文 `um`/`uh`，也清理夹在句中的纯语气词；整段只有语气词直接丢弃并记为已过滤），再交给独立的判定 AI（严格 JSON）过滤无意义内容与整理指令（可在语音设置关闭判定 AI，关闭后直接采用本地过滤后的转写文字），有效指令空闲时写入任务指令并直接启动任务（不经过倒计时；任务结束后语音监听仍持续，随时可再开口启动新任务），任务运行时进入待插入队列，在下一步请求中作为“用户语音指令”注入；正在 `wait` 时立即打断并告诉模型原定、已等待和剩余秒数；暂停中收到有效语音自动恢复。字幕条显示在独立点击穿透浮层窗口中，不抢焦点、不拦截鼠标（本程序截图时同样排除）；关闭语音或退出时取消在途请求并停止采集
 - **任务执行视图**：任务运行时关闭全部二级窗口，顶栏只保留旋转的正在执行图标（原“开始执行”按钮原地变化）、强制停止与关闭；右下角显示 320px 宽的紧凑“当前决策”卡片——只显示当前步骤最近 3 行思维链 / 思考和正在执行的工具调用（名称 / 单行参数 / 结果或错误），不保留历史步骤；任务结束后卡片自动隐藏，顶栏恢复为极简图标栏；模型调用 `finished()` 正常完成任务时播放一次完成动画（顶栏开始按钮变为正在画勾的绿色对勾并轻微弹跳、顶栏下划线扫过、状态点弹开，不新增拦截区域，停止/出错/分析完成不播放）
-- **蓝色鼠标指针图标与 AI 运行光标**：应用与安装包图标是透明背景的蓝色简约鼠标指针（无尾巴的高挑圆角箭头，加粗空心描边，整体向左上倾斜 12°，蓝色渐变）；任务运行、AI 操作电脑期间，系统光标（箭头 / 文本选择 / 链接 / 缩放等常见形态）全部切换为同款蓝色指针（热点在指针尖端），并临时关闭 Windows 鼠标指针阴影使 AI 光标无阴影；手动停止、暂停、任务完成或关闭程序后自动恢复用户原光标与阴影设置
-- **模型截图看不到界面、其他截图软件正常可见、界面不最小化**：本程序自己截图时（任务每一步、界面分析、仅截图）仅在截图瞬间用 DWM `DWMWA_CLOAK` 遮盖主窗口与语音字幕浮层，截完立即取消遮盖，所以模型截图与“仅截图”看不到 HUD，而其他截图软件/录屏/远程控制（含 NVIDIA ShadowPlay/即时重放）都能正常看到和录制完整界面；不使用 `SetWindowDisplayAffinity`（WDA 会触发 NVIDIA 录屏保护并中止录制）。动作后的自动稳定等待保持 HUD 显示，只在比较截图时屏蔽 HUD 区域；主窗口禁用系统最小化并在后台守护恢复；模型动作点落在当前决策卡片上时卡片会自动换到屏幕另一侧，落在顶栏上临时隐藏顶栏，只有动作同时覆盖左右两侧时才临时最小化，动作结束立即恢复并归还焦点
+- **蓝色鼠标指针图标与 AI 运行光标**：应用与安装包图标是透明背景的蓝色简约鼠标指针（无尾巴的高挑圆角箭头，加粗空心描边，整体向左上倾斜 12°，蓝色渐变）；Windows 下任务运行、AI 操作电脑期间，系统光标（箭头 / 文本选择 / 链接 / 缩放等常见形态）全部切换为同款蓝色指针（热点在指针尖端），并临时关闭 Windows 鼠标指针阴影使 AI 光标无阴影；手动停止、暂停、任务完成或关闭程序后自动恢复用户原光标与阴影设置（Linux 下暂不替换系统光标）
+- **模型截图看不到界面、其他截图软件正常可见、界面不最小化**：本程序自己截图时（任务每一步、界面分析、仅截图）仅在截图瞬间临时排除主窗口与语音字幕浮层，截完立即恢复，所以模型截图与“仅截图”看不到 HUD，而其他截图软件/录屏/远程控制（含 Windows 上的 NVIDIA ShadowPlay/即时重放）都能正常看到和录制完整界面；Windows 使用 DWM `DWMWA_CLOAK` 遮盖且不使用 `SetWindowDisplayAffinity`（WDA 会触发 NVIDIA 录屏保护并中止录制）；Linux X11 使用 XShape 临时把 HUD 窗口收缩为 1×1 后截取根窗口再恢复形状。动作后的自动稳定等待保持 HUD 显示，只在比较截图时屏蔽 HUD 区域；主窗口禁用系统最小化并在后台守护恢复；模型动作点落在当前决策卡片上时卡片会自动换到屏幕另一侧，落在顶栏上临时隐藏顶栏，只有动作同时覆盖左右两侧时才临时最小化，动作结束立即恢复并归还焦点
 - 顶栏开始执行或在任务二级窗口的指令框中按 `Ctrl+Enter` 启动任务：空任务先填写；已有任务时确认窗关闭则先弹出小确认窗，确认窗打开时再次点击开始（或再次按 `Ctrl+Enter`）才进入开始按钮下方的 3、2、1 倒计时，倒计时结束才执行；在任务二级窗口点击“截图并分析” / “仅截图”分析当前桌面或保存截图
 - **暂停 / 继续**：任务运行中点击顶栏暂停/继续按钮可手动暂停或恢复；任务过程中用户移动鼠标时，系统光标立即恢复原光标并自动暂停，鼠标静止超过 2 秒后显示 3、2、1 倒计时，倒计时期间再次移动鼠标会取消倒计时重新等待，保持静止 3 秒后自动继续。无论手动还是自动暂停，继续后都会先重新截取最新屏幕，并在下一次模型请求中明确告知 AI“刚才用户暂停过且可能操作过电脑”，要求先根据最新截图重新观察；暂停期间不发新请求，未完成的 wait 动作不写入历史；AI 自己移动鼠标不会触发自动暂停
 - 运行中按全局 `Ctrl+C` 或点击“强制停止”立刻停止；鼠标甩到屏幕左上角触发 FAILSAFE
 
 ## 工作流程
 
-1. GDI 截取全屏（物理像素）发给模型
+1. 截取全屏（物理像素）发给模型（Windows GDI；Linux X11 `XGetImage` 根窗口）
 2. 默认 JSON Schema 工具调用（`tools` 参数下发动作空间，模型返回结构化 `tool_calls`；历史按标准 `assistant(tool_calls)` + `role=tool` 结果回传，兼容 arguments 二次编码）；模型配置为 `text` 时切回 UI-TARS 文本协议。兼容 `<thinking>` / `<tool_call>` JSON / 纯 JSON 动作 / `Click(x,y)` / `Click(box=(x,y))` / `start_box` 等格式，动作名与参数别名自动规范化
-3. 本地解析并执行动作（SendInput / 剪贴板 / ShellExecute）；执行前做 HUD 避让；流式正文/思维链增量与工具调用/结果推送到“当前决策”卡片；每步携带完整动作历史（任务指令只随第 1 步发送；历史截图按“全局运行设置”中的模式降质/限制张数，历史回复默认去思维链），循环直到 `finished()`
+3. 本地解析并执行动作（Windows：SendInput / 剪贴板 / ShellExecute；Linux X11：XTest / CLIPBOARD / PATH + `.desktop` + `xdg-open`）；执行前做 HUD 避让；流式正文/思维链增量与工具调用/结果推送到“当前决策”卡片；每步携带完整动作历史（任务指令只随第 1 步发送；历史截图按“全局运行设置”中的模式降质/限制张数，历史回复默认去思维链），循环直到 `finished()`
 4. 提速：动作后等画面稳定即继续（至少观察到一次画面变化后，连续两帧一致才返回；画面始终未变化时最多等 1.2s）；历史图编码缓存；输出无法解析时等 5s 重试
 
 ## 配置（全部在图形界面完成）
 
-数据保存在程序数据目录的 `providers.json`（开发时为项目根目录，安装版为 exe 同目录；`logs/`、`photos/` 也在同目录）。`providers.json` 可能包含 API 密钥，已 gitignore；界面与日志不回显密钥；解析失败会提示并回退，保存前自动备份 `providers.json.bak`。`providers.example.json` 仅作格式参考，无需手动编辑。
+数据保存在程序数据目录的 `providers.json`（开发时为项目根目录，安装版为 exe 同目录；`logs/`、`photos/` 也在同目录；Linux 下若可执行文件目录不可写则回退到 `$XDG_CONFIG_HOME/qsai-desktop-automation` 或 `~/.config/qsai-desktop-automation`）。`providers.json` 可能包含 API 密钥，已 gitignore；界面与日志不回显密钥；解析失败会提示并回退，保存前自动备份 `providers.json.bak`。`providers.example.json` 仅作格式参考，无需手动编辑。
 
 ### 全局运行设置（设置 → 全局运行设置）
 

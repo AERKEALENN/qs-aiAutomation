@@ -185,7 +185,12 @@ fn work_area() -> (i32, i32, i32, i32) {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn work_area() -> (i32, i32, i32, i32) {
+    crate::x11::work_area()
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn work_area() -> (i32, i32, i32, i32) {
     let (w, h) = crate::screen::screen_size();
     (0, 0, w, h)
@@ -205,15 +210,26 @@ fn monitor_scale(window: &WebviewWindow) -> f64 {
 /// 把主窗口固定铺满主屏工作区（窗口本身透明，只有分区可见/可点击）。
 fn pin_window(window: &WebviewWindow, work: (i32, i32, i32, i32)) -> Result<(), String> {
     let (left, top, right, bottom) = work;
-    let width = (right - left).max(1) as u32;
-    let height = (bottom - top).max(1) as u32;
-    window
-        .set_position(Position::Physical(PhysicalPosition { x: left, y: top }))
-        .map_err(|e| format!("调整界面位置失败：{}", e))?;
-    window
-        .set_size(Size::Physical(PhysicalSize { width, height }))
-        .map_err(|e| format!("调整界面尺寸失败：{}", e))?;
-    Ok(())
+    let width = (right - left).max(1);
+    let height = (bottom - top).max(1);
+    #[cfg(target_os = "linux")]
+    {
+        set_window_bounds(window, left, top, width, height);
+        return Ok(());
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        window
+            .set_position(Position::Physical(PhysicalPosition { x: left, y: top }))
+            .map_err(|e| format!("调整界面位置失败：{}", e))?;
+        window
+            .set_size(Size::Physical(PhysicalSize {
+                width: width as u32,
+                height: height as u32,
+            }))
+            .map_err(|e| format!("调整界面尺寸失败：{}", e))?;
+        Ok(())
+    }
 }
 
 fn info_of(window: Option<&WebviewWindow>, state: &DockState) -> DockInfo {
@@ -268,7 +284,29 @@ fn apply_region_to_window(window: &WebviewWindow, rects: &[Rect]) {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn current_xid(window: &WebviewWindow) -> Option<u32> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match window.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Xlib(h) => Some(h.window as u32),
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn apply_region_to_window(window: &WebviewWindow, rects: &[Rect]) {
+    let xid = if let Some(xid) = current_xid(window) {
+        OUR_HWND.store(xid as isize, Ordering::SeqCst);
+        xid
+    } else if our_hwnd() > 0 {
+        our_hwnd() as u32
+    } else {
+        return;
+    };
+    crate::x11::set_window_shape(xid, rects);
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn apply_region_to_window(_window: &WebviewWindow, _rects: &[Rect]) {}
 
 /// 收起后的蓝色细线在屏幕上的物理像素矩形（主屏工作区上沿正中）。
@@ -307,7 +345,22 @@ fn set_window_bounds(window: &WebviewWindow, x: i32, y: i32, w: i32, h: i32) {
     }
 }
 
-#[cfg(not(windows))]
+/// Linux X11：通过 Tauri 调整窗口位置与尺寸（tauri.conf 已将最小尺寸放宽到 1×1，
+/// 以便收起为 200×2 蓝线小窗）。
+#[cfg(target_os = "linux")]
+fn set_window_bounds(window: &WebviewWindow, x: i32, y: i32, w: i32, h: i32) {
+    // 主窗口配置为 resizable=false（避免用户拖拽边框），但 GTK 对不可缩放窗口的
+    // 程序化 resize 可能无效；HUD 需要频繁在整屏与 200×2 细线间切换，所以在 Linux 上
+    // 允许程序调整尺寸（无边框，用户没有可拖拽的窗口边缘）。
+    let _ = window.set_resizable(true);
+    let _ = window.set_size(Size::Physical(PhysicalSize {
+        width: w.max(1) as u32,
+        height: h.max(1) as u32,
+    }));
+    let _ = window.set_position(Position::Physical(PhysicalPosition { x, y }));
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn set_window_bounds(_window: &WebviewWindow, _x: i32, _y: i32, _w: i32, _h: i32) {}
 
 /// 切换 HUD 窗口形态：
@@ -488,10 +541,12 @@ pub fn sync_hud_regions(
 
 // ── 本程序截图时临时隐藏 HUD：使用 DWM 遮盖而非 WDA，避免触发 NVIDIA 录屏保护 ──
 
-/// 本程序自己截图期间的临时保护：Drop 时取消 DWM `DWMWA_CLOAK` 遮盖，窗口恢复显示。
+/// 本程序自己截图期间的临时保护：Drop 时取消遮盖，窗口恢复显示。
 pub struct OwnCaptureGuard {
     #[cfg(windows)]
     cloaked: [isize; 2],
+    #[cfg(target_os = "linux")]
+    hidden: Vec<u32>,
 }
 
 #[cfg(windows)]
@@ -524,6 +579,13 @@ impl Drop for OwnCaptureGuard {
     }
 }
 
+#[cfg(target_os = "linux")]
+impl Drop for OwnCaptureGuard {
+    fn drop(&mut self) {
+        crate::x11::restore_windows_after_capture(&self.hidden);
+    }
+}
+
 /// 在 `screen::capture_screen()` 截图前调用：仅在这几毫秒内用 DWM `DWMWA_CLOAK`
 /// 遮盖主窗口与语音字幕浮层，使 GDI 屏幕截图不包含 HUD，截图结束后立即取消遮盖。
 /// 不使用 `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE/WDA_MONITOR)`：
@@ -550,7 +612,22 @@ pub fn exclude_hud_from_own_capture() -> OwnCaptureGuard {
         }
         OwnCaptureGuard { cloaked }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        let raws = [our_hwnd(), VOICE_HWND.load(Ordering::SeqCst)];
+        let xids: Vec<u32> = raws
+            .iter()
+            .filter(|&&raw| raw > 0)
+            .map(|&raw| raw as u32)
+            .collect();
+        let hidden = crate::x11::hide_windows_for_capture(&xids);
+        // 等合成器把被隐藏的 HUD 区域重绘为下层桌面内容后再截图。
+        if !hidden.is_empty() {
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        OwnCaptureGuard { hidden }
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         OwnCaptureGuard {}
     }
@@ -606,7 +683,18 @@ pub fn hud_screen_rects(app: &AppHandle) -> Vec<Rect> {
             }
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        let vraw = VOICE_HWND.load(Ordering::SeqCst);
+        if vraw > 0 {
+            if let Some((x, y, w, h)) = crate::x11::visible_window_rect(vraw as u32) {
+                if w > 0 && h > 0 {
+                    out.push(Rect { x, y, w, h });
+                }
+            }
+        }
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = app;
     }
@@ -621,7 +709,14 @@ fn foreground_hwnd() -> isize {
     unsafe { GetForegroundWindow().0 as isize }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn foreground_hwnd() -> isize {
+    crate::x11::foreground_window()
+        .map(|w| w as isize)
+        .unwrap_or(0)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn foreground_hwnd() -> isize {
     0
 }
@@ -635,6 +730,14 @@ fn remember_our_hwnd(window: &WebviewWindow) -> isize {
     {
         if let Ok(hwnd) = window.hwnd() {
             let raw = hwnd.0 as isize;
+            OUR_HWND.store(raw, Ordering::SeqCst);
+            return raw;
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(xid) = current_xid(window) {
+            let raw = xid as isize;
             OUR_HWND.store(raw, Ordering::SeqCst);
             return raw;
         }
@@ -653,6 +756,14 @@ fn window_pid(hwnd: windows::Win32::Foundation::HWND) -> u32 {
     pid
 }
 
+#[cfg(target_os = "linux")]
+fn window_pid(raw: isize) -> u32 {
+    if raw <= 0 {
+        return 0;
+    }
+    crate::x11::window_pid(raw as u32).unwrap_or(0)
+}
+
 #[cfg(windows)]
 fn is_usable_window(raw: isize) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindow, IsWindowVisible};
@@ -667,7 +778,12 @@ fn is_usable_window(raw: isize) -> bool {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn is_usable_window(raw: isize) -> bool {
+    raw > 0 && crate::x11::window_visible(raw as u32)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn is_usable_window(raw: isize) -> bool {
     raw != 0
 }
@@ -688,7 +804,15 @@ fn focus_hwnd(raw: isize) -> bool {
     unsafe { SetForegroundWindow(hwnd).as_bool() }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn focus_hwnd(raw: isize) -> bool {
+    if !is_usable_window(raw) || raw == our_hwnd() {
+        return false;
+    }
+    crate::x11::activate_window(raw as u32)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn focus_hwnd(_raw: isize) -> bool {
     false
 }
@@ -696,7 +820,7 @@ fn focus_hwnd(_raw: isize) -> bool {
 /// 当前前台窗口不是本程序时记录它，任务开始或键盘动作前可把焦点还回去。
 pub fn track_foreground() {
     let fg = foreground_hwnd();
-    if fg == 0 || fg == our_hwnd() {
+    if fg == 0 || fg == our_hwnd() || fg == VOICE_HWND.load(Ordering::SeqCst) {
         return;
     }
     #[cfg(windows)]
@@ -704,6 +828,12 @@ pub fn track_foreground() {
         use windows::Win32::System::Threading::GetCurrentProcessId;
         let hwnd = windows::Win32::Foundation::HWND(fg as *mut core::ffi::c_void);
         if window_pid(hwnd) == unsafe { GetCurrentProcessId() } {
+            return;
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if window_pid(fg) == std::process::id() {
             return;
         }
     }
@@ -756,7 +886,32 @@ fn next_window_behind(our: isize) -> Option<isize> {
     None
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn next_window_behind(our: isize) -> Option<isize> {
+    if our <= 0 {
+        return None;
+    }
+    let our_xid = our as u32;
+    let me = std::process::id();
+    let list = crate::x11::client_list_top_first();
+    let idx = list.iter().position(|&w| w == our_xid)?;
+    for &w in list.iter().skip(idx + 1) {
+        if w == VOICE_HWND.load(Ordering::SeqCst) as u32 {
+            continue;
+        }
+        if let Some(pid) = crate::x11::window_pid(w) {
+            if pid == me {
+                continue;
+            }
+        }
+        if crate::x11::window_visible(w) && !crate::x11::window_title(w).is_empty() {
+            return Some(w as isize);
+        }
+    }
+    None
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn next_window_behind(_our: isize) -> Option<isize> {
     None
 }
@@ -771,7 +926,16 @@ pub fn yield_focus(app: &AppHandle) {
         if cached != 0 {
             cached
         } else {
-            remember_our_hwnd(&window)
+            // 仅 Windows 允许在任意线程通过 hwnd() 取窗口句柄；Linux 的 XID 已在主线程预先缓存。
+            #[cfg(windows)]
+            {
+                remember_our_hwnd(&window)
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = &window;
+                0
+            }
         }
     };
     if our == 0 || foreground_hwnd() != our {
@@ -793,7 +957,15 @@ pub fn ensure_not_our_foreground(app: &AppHandle) {
         if cached != 0 {
             cached
         } else {
-            remember_our_hwnd(&window)
+            #[cfg(windows)]
+            {
+                remember_our_hwnd(&window)
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = &window;
+                0
+            }
         }
     };
     if our == 0 || foreground_hwnd() != our {
@@ -1062,7 +1234,13 @@ fn set_no_activate(window: &WebviewWindow, no_activate: bool) {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn set_no_activate(window: &WebviewWindow, no_activate: bool) {
+    // Linux GTK：不接收键盘焦点，但窗口仍可接收鼠标点击。
+    let _ = window.set_focusable(!no_activate);
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn set_no_activate(_window: &WebviewWindow, _no_activate: bool) {}
 
 /// 打开二级窗口时激活主窗口，让输入框/快捷键正常工作。
@@ -1083,7 +1261,14 @@ fn activate_hud(window: &WebviewWindow) {
     let _ = window.set_focus();
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn activate_hud(window: &WebviewWindow) {
+    let _ = window.set_focusable(true);
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn activate_hud(window: &WebviewWindow) {
     let _ = window.set_focus();
 }
@@ -1154,9 +1339,104 @@ pub fn init_main_window(app: &AppHandle) {
     }
     apply_region_to_window(&window, &[initial]);
     let _ = window.show();
+    #[cfg(target_os = "linux")]
+    {
+        // 窗口在 show 之后才真正创建 X11 窗口；尽快在主线程上补取 XID 并应用初始点击区域，
+        // 避免前端首次 sync 之前整屏透明窗口拦截鼠标。
+        let app_sched = app.clone();
+        std::thread::spawn(move || {
+            for _ in 0..60 {
+                std::thread::sleep(Duration::from_millis(12));
+                let (tx, rx) = std::sync::mpsc::channel();
+                let app_main = app_sched.clone();
+                if app_sched
+                    .run_on_main_thread(move || {
+                        let ok = refresh_main_xid_and_region(&app_main);
+                        let _ = tx.send(ok);
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+                if rx.recv_timeout(Duration::from_millis(300)).unwrap_or(false) {
+                    break;
+                }
+            }
+        });
+    }
     if foreground_hwnd() == our_hwnd() {
         yield_focus(app);
     }
+}
+
+#[cfg(target_os = "linux")]
+fn refresh_main_xid_and_region(app: &AppHandle) -> bool {
+    let Some(window) = app.get_webview_window("main") else {
+        return false;
+    };
+    let Some(xid) = current_xid(&window) else {
+        return false;
+    };
+    OUR_HWND.store(xid as isize, Ordering::SeqCst);
+    set_no_activate(&window, true);
+    let snapshot = app.try_state::<DockState>().map(|st| {
+        let g = st.inner.lock().unwrap_or_else(|e| e.into_inner());
+        (g.compact, g.layout.hit.clone(), g.work, g.scale)
+    });
+    let Some((compact, hit, work, scale)) = snapshot else {
+        return true;
+    };
+    if work.2 <= work.0 || work.3 <= work.1 {
+        return true;
+    }
+    if compact {
+        apply_hud_window_mode(&window, work, scale, true);
+    } else {
+        let _ = pin_window(&window, work);
+        apply_region_to_window(&window, &hit);
+    }
+    if foreground_hwnd() == our_hwnd() {
+        yield_focus(app);
+    }
+    true
+}
+
+#[cfg(target_os = "linux")]
+fn refresh_voice_xid(app: &AppHandle) -> bool {
+    let Some(window) = app.get_webview_window("voice") else {
+        return false;
+    };
+    if let Some(xid) = current_xid(&window) {
+        VOICE_HWND.store(xid as isize, Ordering::SeqCst);
+        set_no_activate(&window, true);
+        true
+    } else {
+        false
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn schedule_voice_xid_refresh(app: &AppHandle) {
+    let app_sched = app.clone();
+    std::thread::spawn(move || {
+        for _ in 0..30 {
+            std::thread::sleep(Duration::from_millis(15));
+            let (tx, rx) = std::sync::mpsc::channel();
+            let app_main = app_sched.clone();
+            if app_sched
+                .run_on_main_thread(move || {
+                    let ok = refresh_voice_xid(&app_main);
+                    let _ = tx.send(ok);
+                })
+                .is_err()
+            {
+                break;
+            }
+            if rx.recv_timeout(Duration::from_millis(300)).unwrap_or(false) {
+                break;
+            }
+        }
+    });
 }
 
 /// 语音字幕浮层的位置与缩放：位于屏幕上方居中、顶栏下方，宽度 560 逻辑像素。
@@ -1190,6 +1470,10 @@ pub fn init_voice_overlay(app: &AppHandle) {
     #[cfg(windows)]
     if let Ok(hwnd) = window.hwnd() {
         VOICE_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(xid) = current_xid(&window) {
+        VOICE_HWND.store(xid as isize, Ordering::SeqCst);
     }
     set_no_activate(&window, true);
     let _ = window.set_ignore_cursor_events(true);
@@ -1227,6 +1511,13 @@ pub fn set_voice_overlay(
         window
             .show()
             .map_err(|e| format!("显示语音字幕浮层失败：{}", e))?;
+        #[cfg(target_os = "linux")]
+        {
+            // show 之后才创建 X11 窗口；立即取一次 XID，未就绪时后台短轮询补取。
+            if !refresh_voice_xid(&app) {
+                schedule_voice_xid_refresh(&app);
+            }
+        }
     } else {
         window
             .hide()
@@ -1337,7 +1628,23 @@ pub fn guard_not_minimized(app: &AppHandle) {
             eprintln!("[警告] 界面被系统最小化，已自动恢复");
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        let our = our_hwnd();
+        if our <= 0 || crate::x11::window_visible(our as u32) {
+            return;
+        }
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.unminimize();
+            reapply(app);
+            let last = LAST_FOREGROUND.load(Ordering::SeqCst);
+            if last != 0 && last != our {
+                focus_hwnd(last);
+            }
+            eprintln!("[警告] 界面被系统最小化，已自动恢复");
+        }
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = app;
     }
