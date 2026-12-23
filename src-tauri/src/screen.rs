@@ -191,26 +191,44 @@ pub fn shot_sig(img: &RgbImage) -> Vec<u8> {
     out
 }
 
-/// 动作后的自适应等待：连续两帧一致即继续，上限 SETTLE_MAX 秒；可被取消打断。
+/// 更新画面稳定判断：只有“至少观察到一次画面变化，且变化后连续两帧一致”才算稳定。
+/// 画面始终未变化时返回 false，由调用方继续等到 SETTLE_MAX 上限。
+fn settle_reached_stable(prev: &[u8], cur: &[u8], seen_change: &mut bool) -> bool {
+    if cur != prev {
+        *seen_change = true;
+        false
+    } else {
+        *seen_change
+    }
+}
+
+/// 动作后的自适应等待：至少出现一次画面变化后，连续两帧一致才继续；
+/// 画面始终未变化时最多等到 SETTLE_MAX 秒；可被取消打断。
 pub async fn wait_settle(cancel: &CancellationToken) {
     let Ok(first) = capture_screen() else {
         return;
     };
     let mut prev = shot_sig(&first);
-    let t0 = Instant::now();
-    while t0.elapsed().as_secs_f64() < SETTLE_MAX {
+    let mut seen_change = false;
+    let deadline = Instant::now() + Duration::from_secs_f64(SETTLE_MAX);
+    loop {
+        let now = Instant::now();
+        if now >= deadline {
+            return;
+        }
+        let step = (deadline - now).min(Duration::from_secs_f64(SETTLE_POLL));
         tokio::select! {
             _ = cancel.cancelled() => return,
-            _ = tokio::time::sleep(Duration::from_secs_f64(SETTLE_POLL)) => {}
+            _ = tokio::time::sleep(step) => {}
         }
-        if cancel.is_cancelled() {
+        if cancel.is_cancelled() || Instant::now() >= deadline {
             return;
         }
         let Ok(img) = capture_screen() else {
             continue;
         };
         let cur = shot_sig(&img);
-        if cur == prev {
+        if settle_reached_stable(&prev, &cur, &mut seen_change) {
             return;
         }
         prev = cur;
@@ -261,6 +279,22 @@ mod tests {
         let small = resize_image(&img, 0.5);
         assert_eq!(small.dimensions(), (32, 24));
         assert_eq!(shot_sig(&img).len(), 32 * 18);
+    }
+
+    #[test]
+    fn settle_requires_change_then_identical_frames() {
+        let a = vec![1u8, 2, 3];
+        let b = vec![1u8, 2, 4];
+        let mut seen = false;
+        // 画面未变化：不能结束，继续等到上限。
+        assert!(!settle_reached_stable(&a, &a, &mut seen));
+        assert!(!seen);
+        assert!(!settle_reached_stable(&a, &a, &mut seen));
+        // 首次变化：记录已变化，但仍需等待后续稳定帧。
+        assert!(!settle_reached_stable(&a, &b, &mut seen));
+        assert!(seen);
+        // 变化后连续两帧一致：可以继续下一步。
+        assert!(settle_reached_stable(&b, &b, &mut seen));
     }
 
     #[test]

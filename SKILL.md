@@ -41,7 +41,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 1. GDI 截取全屏（物理像素）发给模型
 2. 默认 JSON Schema 工具调用（`tools` 参数下发动作空间，模型返回结构化 `tool_calls`；历史按标准 `assistant(tool_calls)` + `role=tool` 结果回传，兼容 arguments 二次编码）；模型配置为 `text` 时切回 UI-TARS 文本协议。兼容 `<thinking>` / `<tool_call>` JSON / 纯 JSON 动作 / `Click(x,y)` / `Click(box=(x,y))` / `start_box` 等格式，动作名与参数别名自动规范化
 3. 本地解析并执行动作（SendInput / 剪贴板 / ShellExecute）；执行前做 HUD 避让；流式正文/思维链增量与工具调用/结果推送到“当前决策”卡片；每步携带完整动作历史（任务指令只随第 1 步发送；历史截图按“全局运行设置”中的模式降质/限制张数，历史回复默认去思维链），循环直到 `finished()`
-4. 提速：动作后等画面稳定即继续（连续两帧一致即返回，上限 1.2s）；历史图编码缓存；输出无法解析时等 5s 重试
+4. 提速：动作后等画面稳定即继续（至少观察到一次画面变化后，连续两帧一致才返回；画面始终未变化时最多等 1.2s）；历史图编码缓存；输出无法解析时等 5s 重试
 
 ## 配置（全部在图形界面完成）
 
