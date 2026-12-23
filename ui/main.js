@@ -158,6 +158,8 @@ let voiceDirty = false;
 let voiceActive = false;
 let voiceHold = false;
 let voiceHoldTimer = null;
+/// 任务刚结束、前端 run-state 尚未消化时到达的语音指令：等界面回到空闲立即启动。
+let pendingVoiceInstruction = "";
 let lastExecutedInstruction = "";
 let systemThemeMq = null;
 let dockSide = "right";
@@ -173,6 +175,9 @@ let barNear = false;
 let barHover = false;
 let barInitialHold = true;
 let barCollapseTimer = null;
+/// 顶栏离开后多久自动收起（给用户留出从顶栏移向下方窗口/浏览器的时间）。
+const BAR_AUTO_COLLAPSE_MS = 2500;
+
 /// 原生主窗口当前是否已缩成屏幕顶端居中的 200×2 蓝色细线小窗（收起态）。
 let windowCompact = false;
 /// 窗口形态切换与区域同步严格串行，避免旧区域/旧尺寸覆盖新布局。
@@ -371,7 +376,7 @@ function updateBarAutoCollapse() {
     } else if (!barMustStayOpen()) {
       setBarCollapsed(false);
     }
-  }, 650);
+  }, BAR_AUTO_COLLAPSE_MS);
 }
 
 function handleBarProximity(near) {
@@ -669,6 +674,7 @@ function setRunningUI(isRunning, kind) {
     stopTimer();
     clearPauseUI();
   }
+  if (voiceHint) voiceHint.textContent = running ? "任务运行中" : "空闲";
   updateBarAutoCollapse();
   updateButtons();
 }
@@ -690,9 +696,22 @@ function finishRunUI(state, message) {
   } else {
     stateBadge.title = "";
   }
+  if (voiceActive) {
+    // 任务结束不关闭语音：监听保持开启，随时可以再说一条指令直接启动新任务。
+    if (voiceStatusEl) voiceStatusEl.textContent = "语音监听中";
+    if (voiceHint) voiceHint.textContent = "空闲";
+  }
   updateBarAutoCollapse();
   updateButtons();
   scheduleHitSync();
+  if (pendingVoiceInstruction && !running) {
+    const pending = pendingVoiceInstruction;
+    pendingVoiceInstruction = "";
+    // 收尾事件刚结束，下一拍直接按语音指令启动新任务（语音启动不经过倒计时）。
+    setTimeout(() => {
+      if (!running) startVoiceTask(pending);
+    }, 0);
+  }
 }
 
 async function executeTask(instruction) {
@@ -987,22 +1006,34 @@ function handleVoiceState(payload) {
   scheduleHitSync();
 }
 
-function handleVoiceIdleCommand(payload) {
-  const p = payload || {};
-  const instruction = String(p.instruction || "").trim();
-  if (!instruction) return;
-  if (running) return;
+function startVoiceTask(instruction) {
+  const text = String(instruction || "").trim();
+  if (!text || running) return;
   if (!configOk) {
     appendLog("[警告] 语音指令已识别，但任务模型尚未配置，无法启动任务");
     return;
   }
   const prev = instructionEl.value.trim();
   const stale = !!prev && !!lastExecutedInstruction && prev === lastExecutedInstruction;
-  const combined = !prev || stale ? instruction : `${prev}\n${instruction}`;
+  const combined = !prev || stale ? text : `${prev}\n${text}`;
   instructionEl.value = combined;
-  appendLog(`[语音] 空闲：使用语音指令启动任务：${instruction}`);
   if (countdownState) cancelCountdown();
-  beginCountdown(combined);
+  appendLog(`[语音] 空闲：使用语音指令直接启动任务：${text}`);
+  executeTask(combined);
+}
+
+function handleVoiceIdleCommand(payload) {
+  const p = payload || {};
+  const instruction = String(p.instruction || "").trim();
+  if (!instruction) return;
+  if (running) {
+    pendingVoiceInstruction = pendingVoiceInstruction
+      ? `${pendingVoiceInstruction}\n${instruction}`
+      : instruction;
+    appendLog(`[语音] 任务正在收尾，结束后立即按语音指令启动：${instruction}`);
+    return;
+  }
+  startVoiceTask(instruction);
 }
 
 async function handleVoiceToggle() {
