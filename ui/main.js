@@ -275,11 +275,7 @@ function collectHitRects() {
   }
   // 只有实际可见的控件进入窗口区域：顶栏空白与状态点、关闭的二级窗口、
   // 以及对话框以外的区域都不拦截鼠标，点击由系统原生穿透到下层应用。
-  // 二级窗口打开时整块工作区接收点击，使点击窗口外的空白区域也能关闭窗口。
-  if (hudDialogOpen()) {
-    const r = rectPayload(document.body);
-    if (r) rects.push(r);
-  }
+  // 二级窗口打开时不铺满整屏点击区域（避免屏幕闪烁），窗口失焦后自动关闭。
   return rects;
 }
 
@@ -1926,6 +1922,19 @@ function closeSecondaryDialog(dialog, immediate) {
   window.UI.closeDialog(dialog);
 }
 
+/// 点击二级窗口外的空白区域时，点击会穿透到下层应用并使 HUD 窗口失去焦点；
+/// 通过窗口失焦事件关闭当前二级窗口，无需把整屏都纳入 HUD 点击区域。
+function closeOpenHudDialogOnBlur() {
+  if (!hudDialogOpen()) return;
+  if (providerModal && providerModal.open) {
+    closeProviderModal(false);
+  } else if (taskModal && taskModal.open) {
+    closeSecondaryDialog(taskModal, false);
+  } else if (runModal && runModal.open) {
+    closeSecondaryDialog(runModal, false);
+  }
+}
+
 function showHudDialogNow(dialog) {
   setStartConfirm(false);
   closeProviderModal(true);
@@ -2872,6 +2881,11 @@ async function init() {
   }
   tauriInvoke = window.__TAURI__.core.invoke;
   tauriListen = window.__TAURI__.event.listen;
+
+  // 二级窗口打开时窗口会激活并接收键盘焦点；点击窗口外空白区域后焦点离开 HUD，
+  // 通过原生窗口失焦事件关闭二级窗口（兼容 WebView2 的 window blur 事件）。
+  await tauriListen("tauri://blur", () => closeOpenHudDialogOnBlur());
+  window.addEventListener("blur", () => closeOpenHudDialogOnBlur());
 
   await tauriListen("log", (event) => {
     const payload = event.payload || {};

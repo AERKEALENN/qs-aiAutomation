@@ -9,10 +9,11 @@ use crate::api::{self, ApiError};
 use crate::providers::VoiceRuntimeConfig;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, SizedSample};
+use regex::Regex;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::mpsc;
@@ -457,6 +458,268 @@ struct VoiceVerdict {
     reason: String,
 }
 
+// ── 本地语气词过滤（不依赖模型） ──────────────────────
+// 语音转写常带“嗯、啊、呃、那个、就是……”等语气词或口头禅。这里用规则自动清理：
+// 只清理分句首尾的语气词/口头禅和整段只有语气词的分句，保留命令正文（包括“打开那个文件”里的“那个”）。
+
+const LEADING_FILLER_PHRASES: &[&str] = &[
+    "就是那个",
+    "怎么说呢",
+    "怎么讲呢",
+    "你知道吧",
+    "你知道吗",
+    "就是这个",
+    "然后那个",
+    "就是说",
+    "那个啥",
+    "这个啥",
+    "怎么说",
+    "怎么讲",
+    "那什么",
+    "你懂吧",
+    "然后",
+    "其实",
+    "反正",
+    "那个",
+    "这个",
+    "就是",
+    "对吧",
+    "是吧",
+];
+const TRAILING_FILLER_PHRASES: &[&str] = &[
+    "就是那个",
+    "怎么说呢",
+    "怎么讲呢",
+    "你知道吧",
+    "你知道吗",
+    "你懂吧",
+    "那个啥",
+    "这个啥",
+    "那什么",
+    "然后",
+    "其实",
+    "反正",
+    "就是",
+    "对吧",
+    "是吧",
+];
+const EXTRA_FILLER_WORDS: &[&str] = &[
+    "哈",
+    "恩",
+    "额",
+    "哈哈",
+    "哈哈哈",
+    "哈哈哈哈",
+    "呵呵",
+    "嘿嘿",
+    "嘻嘻",
+    "噗",
+    "噗嗤",
+    "嗯哼",
+    "啊哈",
+    "哎呀",
+    "哎哟",
+    "喔唷",
+];
+
+fn is_leading_filler_char(c: char) -> bool {
+    matches!(
+        c,
+        '嗯' | '唔'
+            | '呃'
+            | '哦'
+            | '噢'
+            | '喔'
+            | '啊'
+            | '呀'
+            | '哎'
+            | '唉'
+            | '诶'
+            | '嘿'
+            | '嘛'
+            | '呐'
+            | '咯'
+            | '喽'
+            | '嘞'
+            | '咦'
+            | '哟'
+            | '喂'
+            | '哼'
+    )
+}
+
+fn is_trailing_particle(c: char) -> bool {
+    is_leading_filler_char(c) || matches!(c, '吧' | '啦' | '呗' | '呢')
+}
+
+fn is_pure_filler_char(c: char) -> bool {
+    is_trailing_particle(c) || matches!(c, '哈')
+}
+
+fn is_filler_segment(seg: &str) -> bool {
+    if seg.is_empty() {
+        return true;
+    }
+    if EXTRA_FILLER_WORDS.contains(&seg) {
+        return true;
+    }
+    if LEADING_FILLER_PHRASES.contains(&seg) || TRAILING_FILLER_PHRASES.contains(&seg) {
+        return true;
+    }
+    seg.chars().all(is_pure_filler_char)
+}
+
+fn strip_filler_edges(mut s: &str) -> &str {
+    loop {
+        let before = s;
+        s = s.trim();
+        for p in LEADING_FILLER_PHRASES {
+            if let Some(rest) = s.strip_prefix(p) {
+                s = rest;
+                break;
+            }
+        }
+        if let Some(c) = s.chars().next() {
+            if is_leading_filler_char(c) {
+                s = &s[c.len_utf8()..];
+            }
+        }
+        for p in TRAILING_FILLER_PHRASES {
+            if let Some(rest) = s.strip_suffix(p) {
+                s = rest;
+                break;
+            }
+        }
+        if let Some(c) = s.chars().last() {
+            if is_trailing_particle(c) {
+                s = &s[..s.len() - c.len_utf8()];
+            }
+        }
+        if s == before {
+            break;
+        }
+    }
+    s.trim()
+}
+
+fn is_hard_interjection(c: char) -> bool {
+    // 几乎只作语气词使用的字，即使夹在句子中间（转写未加标点时）也可以安全删除。
+    matches!(
+        c,
+        '嗯' | '呃' | '唔' | '哦' | '噢' | '喔' | '诶' | '啊' | '呀'
+    )
+}
+
+fn clean_voice_segment(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    if s.is_empty() || is_filler_segment(s) {
+        return None;
+    }
+    let s = strip_filler_edges(s);
+    if s.is_empty() || is_filler_segment(s) {
+        return None;
+    }
+    let s: String = s.chars().filter(|c| !is_hard_interjection(*c)).collect();
+    let s = s.trim();
+    if s.is_empty() || is_filler_segment(s) {
+        return None;
+    }
+    Some(s.to_string())
+}
+
+fn is_clause_separator(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            '，' | ','
+                | '。'
+                | '.'
+                | '！'
+                | '!'
+                | '？'
+                | '?'
+                | '、'
+                | '；'
+                | ';'
+                | '：'
+                | ':'
+                | '…'
+        )
+}
+
+fn choose_separator(pending: &str) -> String {
+    if pending.is_empty() {
+        return String::new();
+    }
+    if let Some((idx, p)) = pending.char_indices().find(|(_, c)| !c.is_whitespace()) {
+        let after = &pending[idx + p.len_utf8()..];
+        if after.chars().any(|c| c.is_whitespace()) {
+            format!("{} ", p)
+        } else {
+            p.to_string()
+        }
+    } else {
+        " ".to_string()
+    }
+}
+
+fn english_filler_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)\b(?:uh[\s-]+huh|you\s+know|i\s+mean|um+|uh+|a+h+|hm+|mm+|mhm+)\b")
+            .unwrap()
+    })
+}
+
+/// 自动过滤转写中的语气词、口头禅、停顿词与纯噪声；返回清理后的文本，若没有有效内容则返回空字符串。
+fn filter_filler_words(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let en_cleaned = english_filler_regex().replace_all(trimmed, " ");
+    let text = en_cleaned.as_ref();
+
+    fn flush_segment(
+        raw_seg: &str,
+        pending: &mut String,
+        out: &mut String,
+        have_output: &mut bool,
+    ) {
+        if raw_seg.is_empty() {
+            return;
+        }
+        if let Some(cleaned) = clean_voice_segment(raw_seg) {
+            if *have_output {
+                out.push_str(&choose_separator(pending));
+            }
+            out.push_str(&cleaned);
+            *have_output = true;
+            pending.clear();
+        }
+    }
+
+    let mut out = String::new();
+    let mut pending = String::new();
+    let mut raw_seg = String::new();
+    let mut have_output = false;
+    for ch in text.chars() {
+        if is_clause_separator(ch) {
+            if !raw_seg.is_empty() {
+                flush_segment(&raw_seg, &mut pending, &mut out, &mut have_output);
+                raw_seg.clear();
+            }
+            pending.push(ch);
+        } else {
+            raw_seg.push(ch);
+        }
+    }
+    if !raw_seg.is_empty() {
+        flush_segment(&raw_seg, &mut pending, &mut out, &mut have_output);
+    }
+    out.trim().to_string()
+}
+
 fn extract_json_object(text: &str) -> Option<&str> {
     let start = text.find('{')?;
     let bytes = text.as_bytes();
@@ -599,13 +862,38 @@ async fn process_final(ctx: &NetCtx, job: FinalJob) {
     }
     emit_log_safe(app, &format!("[语音] 转写：{}", transcript));
 
+    // 先做本地语气词/口头禅自动过滤：整段只有语气词时直接丢弃，不调用判定 AI；
+    // 清理后的文本再交给（可选）判定 AI 或直接作为指令使用。
+    let cleaned = filter_filler_words(&transcript);
+    if cleaned.is_empty() {
+        emit_log_safe(
+            app,
+            &format!("[语音] 已过滤语气词（无有效内容）：{}", transcript),
+        );
+        emit_voice_state(
+            app,
+            true,
+            "filtered",
+            &transcript,
+            "仅语气词或无有效内容",
+            Some(false),
+        );
+        return;
+    }
+    if cleaned != transcript {
+        emit_log_safe(
+            app,
+            &format!("[语音] 自动过滤语气词：{} → {}", transcript, cleaned),
+        );
+    }
+
     let instruction = if ctx.cfg.judge.is_some() {
         emit_voice_state(app, true, "judging", &transcript, "", None);
         let task_instruction = crate::state::active_run_handle(app)
             .filter(|h| h.allow_pause)
             .map(|h| h.task_instruction())
             .unwrap_or_default();
-        let verdict = match judge_transcript(ctx, &transcript, &task_instruction).await {
+        let verdict = match judge_transcript(ctx, &cleaned, &task_instruction).await {
             Ok(v) => v,
             Err(ApiError::Cancelled) => return,
             Err(ApiError::Other(e)) => {
@@ -628,7 +916,7 @@ async fn process_final(ctx: &NetCtx, job: FinalJob) {
             return;
         }
         let instruction = if verdict.instruction.trim().is_empty() {
-            transcript.clone()
+            cleaned.clone()
         } else {
             verdict.instruction.trim().to_string()
         };
@@ -637,9 +925,9 @@ async fn process_final(ctx: &NetCtx, job: FinalJob) {
     } else {
         emit_log_safe(
             app,
-            &format!("[语音] 判定 AI 已关闭，直接采用转写：{}", transcript),
+            &format!("[语音] 判定 AI 已关闭，直接采用转写：{}", cleaned),
         );
-        transcript.clone()
+        cleaned.clone()
     };
 
     if let Some(handle) = crate::state::active_run_handle(app) {
@@ -981,6 +1269,36 @@ mod tests {
         assert_eq!(v.reason, "操作");
 
         assert!(parse_judge_reply("not json").is_none());
+    }
+
+    #[test]
+    fn filler_filter_removes_noise_and_keeps_command_text() {
+        assert_eq!(filter_filler_words("嗯，打开记事本"), "打开记事本");
+        assert_eq!(filter_filler_words("呃那个打开记事本啊"), "打开记事本");
+        assert_eq!(filter_filler_words("嗯嗯嗯..."), "");
+        assert_eq!(filter_filler_words("那个，那个，打开计算器"), "打开计算器");
+        assert_eq!(
+            filter_filler_words("打开记事本，嗯，然后输入你好"),
+            "打开记事本，输入你好"
+        );
+        assert_eq!(filter_filler_words("打开那个文件"), "打开那个文件");
+        assert_eq!(filter_filler_words("点击保存吧"), "点击保存");
+        assert_eq!(filter_filler_words("打开记事本啊"), "打开记事本");
+        assert_eq!(
+            filter_filler_words("打开设置然后嗯点击保存"),
+            "打开设置然后点击保存"
+        );
+        assert_eq!(filter_filler_words("打开记事本。"), "打开记事本");
+        assert_eq!(filter_filler_words("Um, open Notepad. Uh"), "open Notepad");
+        assert_eq!(
+            filter_filler_words("打开记事本然后输入你好"),
+            "打开记事本然后输入你好"
+        );
+        assert_eq!(filter_filler_words("查看账户额度"), "查看账户额度");
+        assert_eq!(filter_filler_words("哈尔滨天气"), "哈尔滨天气");
+        assert_eq!(filter_filler_words("哈哈，嗯，啊"), "");
+        assert_eq!(filter_filler_words("请打开“记事本”"), "请打开“记事本”");
+        assert_eq!(filter_filler_words("   "), "");
     }
 
     #[test]
