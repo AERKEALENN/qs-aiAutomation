@@ -8,6 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+use tauri::AppHandle;
 use tokio_util::sync::CancellationToken;
 
 use windows::Win32::Graphics::Gdi::{
@@ -43,15 +44,26 @@ pub fn screen_size() -> (i32, i32) {
     unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) }
 }
 
-/// 串行化本进程截图，避免两次截图重叠时前一次恢复 WDA_NONE 影响后一次排除 HUD。
+/// 串行化本进程截图，避免等待稳定轮询与正式截图互相重叠。
 static CAPTURE_LOCK: Mutex<()> = Mutex::new(());
 
 /// 全屏截图（GDI BitBlt，主屏物理像素），返回 RGB 图像。
-/// 仅在本程序截图期间临时排除主窗口（HUD 顶栏、二级窗口、当前决策卡片不会进入画面）；
-/// 平时窗口是普通的 `WDA_NONE`，其他截图软件/录屏/远程控制都能正常截到完整界面。
+/// 截图瞬间使用 DWM 遮盖主窗口与语音字幕浮层（DWMWA_CLOAK），使模型截图与“仅截图”
+/// 不含 HUD 顶栏、二级窗口或当前决策卡片；不使用 WDA，不会触发 NVIDIA 录屏保护。
 pub fn capture_screen() -> Result<RgbImage, String> {
     let _serial = CAPTURE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let _hide_hud = crate::dock::exclude_hud_from_own_capture();
+    capture_screen_inner()
+}
+
+/// 保留 HUD 显示的全屏截图，仅供自动稳定等待判断画面变化使用；
+/// 调用方需自行屏蔽 HUD 区域后再比较。
+fn capture_screen_keeping_hud() -> Result<RgbImage, String> {
+    let _serial = CAPTURE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    capture_screen_inner()
+}
+
+fn capture_screen_inner() -> Result<RgbImage, String> {
     let (w, h) = screen_size();
     if w <= 0 || h <= 0 {
         return Err(format!("屏幕尺寸异常：{}x{}", w, h));
@@ -202,12 +214,39 @@ fn settle_reached_stable(prev: &[u8], cur: &[u8], seen_change: &mut bool) -> boo
     }
 }
 
+/// 把 HUD 可见区域涂成固定黑色，避免比较截图中 HUD 自身的动画/重绘造成画面变化。
+fn mask_hud_areas(img: &RgbImage, masks: &[crate::dock::Rect]) -> RgbImage {
+    if masks.is_empty() {
+        return img.clone();
+    }
+    let mut out = img.clone();
+    let (w, h) = out.dimensions();
+    for m in masks {
+        let x0 = m.x.clamp(0, w as i32) as u32;
+        let y0 = m.y.clamp(0, h as i32) as u32;
+        let x1 = (m.x.saturating_add(m.w)).clamp(0, w as i32) as u32;
+        let y1 = (m.y.saturating_add(m.h)).clamp(0, h as i32) as u32;
+        if x1 <= x0 || y1 <= y0 {
+            continue;
+        }
+        for y in y0..y1 {
+            for x in x0..x1 {
+                out.put_pixel(x, y, image::Rgb([0, 0, 0]));
+            }
+        }
+    }
+    out
+}
+
 /// 动作后的自适应等待：至少出现一次画面变化后，连续两帧一致才继续；
 /// 画面始终未变化时最多等到 SETTLE_MAX 秒；可被取消打断。
-pub async fn wait_settle(cancel: &CancellationToken) {
-    let Ok(first) = capture_screen() else {
+/// HUD 保持显示（不做 WDA/遮盖，避免 NVIDIA 录屏中断或闪烁），改为在比较时屏蔽 HUD 区域。
+pub async fn wait_settle(app: &AppHandle, cancel: &CancellationToken) {
+    let Ok(first) = capture_screen_keeping_hud() else {
         return;
     };
+    let masks = crate::dock::hud_screen_rects(app);
+    let first = mask_hud_areas(&first, &masks);
     let mut prev = shot_sig(&first);
     let mut seen_change = false;
     let deadline = Instant::now() + Duration::from_secs_f64(SETTLE_MAX);
@@ -224,10 +263,12 @@ pub async fn wait_settle(cancel: &CancellationToken) {
         if cancel.is_cancelled() || Instant::now() >= deadline {
             return;
         }
-        let Ok(img) = capture_screen() else {
+        let Ok(img) = capture_screen_keeping_hud() else {
             continue;
         };
-        let cur = shot_sig(&img);
+        let masks = crate::dock::hud_screen_rects(app);
+        let masked = mask_hud_areas(&img, &masks);
+        let cur = shot_sig(&masked);
         if settle_reached_stable(&prev, &cur, &mut seen_change) {
             return;
         }
@@ -279,6 +320,32 @@ mod tests {
         let small = resize_image(&img, 0.5);
         assert_eq!(small.dimensions(), (32, 24));
         assert_eq!(shot_sig(&img).len(), 32 * 18);
+    }
+
+    #[test]
+    fn hud_masks_hide_only_masked_rects() {
+        let img = RgbImage::from_pixel(8, 8, image::Rgb([100, 150, 200]));
+        let masks = vec![crate::dock::Rect {
+            x: 1,
+            y: 2,
+            w: 3,
+            h: 2,
+        }];
+        let out = mask_hud_areas(&img, &masks);
+        assert_eq!(*out.get_pixel(0, 0), image::Rgb([100, 150, 200]));
+        assert_eq!(*out.get_pixel(1, 2), image::Rgb([0, 0, 0]));
+        assert_eq!(*out.get_pixel(3, 3), image::Rgb([0, 0, 0]));
+        assert_eq!(*out.get_pixel(4, 2), image::Rgb([100, 150, 200]));
+        let out2 = mask_hud_areas(
+            &img,
+            &[crate::dock::Rect {
+                x: -5,
+                y: -5,
+                w: 100,
+                h: 100,
+            }],
+        );
+        assert_eq!(*out2.get_pixel(7, 7), image::Rgb([0, 0, 0]));
     }
 
     #[test]

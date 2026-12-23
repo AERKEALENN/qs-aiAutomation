@@ -1481,7 +1481,7 @@ pub async fn run_click(
                     stats.elapsed = run_t0.elapsed().as_secs_f64();
                     emit_stats(&app, &stats);
                     if !handle.is_paused() {
-                        screen::wait_settle(&handle.cancel).await;
+                        screen::wait_settle(&app, &handle.cancel).await;
                     }
                     if handle.cancel.is_cancelled() {
                         break 'run RunOutcome::Stopped;
@@ -1741,7 +1741,7 @@ pub async fn run_click(
                     }
                 }
                 if !handle.is_paused() {
-                    screen::wait_settle(&handle.cancel).await;
+                    screen::wait_settle(&app, &handle.cancel).await;
                 }
                 if handle.cancel.is_cancelled() {
                     break 'run RunOutcome::Stopped;

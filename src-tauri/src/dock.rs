@@ -486,80 +486,131 @@ pub fn sync_hud_regions(
     Ok(())
 }
 
-// ── 本程序截图时临时排除 HUD：平时窗口对系统截屏/录屏/远程控制完全可见 ──
+// ── 本程序截图时临时隐藏 HUD：使用 DWM 遮盖而非 WDA，避免触发 NVIDIA 录屏保护 ──
 
-/// 本程序自己截图期间的临时保护：Drop 时恢复 `WDA_NONE`，窗口重新对截屏可见。
+/// 本程序自己截图期间的临时保护：Drop 时取消 DWM `DWMWA_CLOAK` 遮盖，窗口恢复显示。
 pub struct OwnCaptureGuard {
     #[cfg(windows)]
-    hwnds: [isize; 2],
-    #[cfg(windows)]
-    restore: [bool; 2],
+    cloaked: [isize; 2],
+}
+
+#[cfg(windows)]
+fn set_window_cloaked(raw: isize, cloak: bool) -> bool {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK};
+    if raw == 0 {
+        return false;
+    }
+    let flag: i32 = if cloak { 1 } else { 0 };
+    unsafe {
+        DwmSetWindowAttribute(
+            HWND(raw as *mut core::ffi::c_void),
+            DWMWA_CLOAK,
+            &flag as *const i32 as *const core::ffi::c_void,
+            std::mem::size_of::<i32>() as u32,
+        )
+    }
+    .is_ok()
 }
 
 #[cfg(windows)]
 impl Drop for OwnCaptureGuard {
     fn drop(&mut self) {
-        use windows::Win32::Foundation::HWND;
-        use windows::Win32::Graphics::Dwm::DwmFlush;
-        use windows::Win32::UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WDA_NONE};
-        let mut any = false;
-        for i in 0..self.hwnds.len() {
-            if !self.restore[i] || self.hwnds[i] == 0 {
-                continue;
+        for raw in self.cloaked {
+            if raw != 0 {
+                let _ = set_window_cloaked(raw, false);
             }
-            unsafe {
-                let _ = SetWindowDisplayAffinity(
-                    HWND(self.hwnds[i] as *mut core::ffi::c_void),
-                    WDA_NONE,
-                );
-            }
-            any = true;
-        }
-        if any {
-            // 等一帧让 DWM 恢复窗口显示，之后其他截图软件立刻就能截到界面。
-            let _ = unsafe { DwmFlush() };
         }
     }
 }
 
-/// 在 `screen::capture_screen()` 截图前调用：仅在这几毫秒内把主窗口与语音字幕浮层标记为
-/// `WDA_EXCLUDEFROMCAPTURE`（旧系统回退 `WDA_MONITOR`），使本程序自己的截图不包含 HUD；
-/// 截图结束后立即恢复 `WDA_NONE`。窗口在屏幕上从不隐藏、不闪烁，其他截图软件、录屏和
-/// 远程控制软件平时都能正常截到完整界面。
+/// 在 `screen::capture_screen()` 截图前调用：仅在这几毫秒内用 DWM `DWMWA_CLOAK`
+/// 遮盖主窗口与语音字幕浮层，使 GDI 屏幕截图不包含 HUD，截图结束后立即取消遮盖。
+/// 不使用 `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE/WDA_MONITOR)`：
+/// 该标志会被 NVIDIA 录屏识别为受保护内容并中止录制，导致任务运行时无法录屏。
+/// DWM 遮盖不改变焦点或窗口状态，也不触发 NVIDIA 的保护检测，显示器上也不会出现闪烁。
 pub fn exclude_hud_from_own_capture() -> OwnCaptureGuard {
     #[cfg(windows)]
     {
         use windows::Win32::Foundation::HWND;
-        use windows::Win32::Graphics::Dwm::DwmFlush;
-        use windows::Win32::UI::WindowsAndMessaging::{
-            SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_MONITOR,
-        };
+        use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
         let raws = [our_hwnd(), VOICE_HWND.load(Ordering::SeqCst)];
-        let mut restore = [false; 2];
-        let mut any = false;
+        let mut cloaked = [0isize; 2];
         for i in 0..raws.len() {
             if raws[i] == 0 {
                 continue;
             }
             let hwnd = HWND(raws[i] as *mut core::ffi::c_void);
-            let set = unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) }.is_ok()
-                || unsafe { SetWindowDisplayAffinity(hwnd, WDA_MONITOR) }.is_ok();
-            restore[i] = set;
-            any |= set;
+            if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+                continue;
+            }
+            if set_window_cloaked(raws[i], true) {
+                cloaked[i] = raws[i];
+            }
         }
-        if any {
-            // 等一帧，确保 DWM 合成已排除 HUD 窗口后再执行 BitBlt。
-            let _ = unsafe { DwmFlush() };
-        }
-        OwnCaptureGuard {
-            hwnds: raws,
-            restore,
-        }
+        OwnCaptureGuard { cloaked }
     }
     #[cfg(not(windows))]
     {
         OwnCaptureGuard {}
     }
+}
+
+/// 当前 HUD 在屏幕上可见区域的物理像素矩形（主窗口点击分区、收起蓝线、语音字幕浮层）。
+/// 供自动稳定等待在保留 HUD 显示的截图中屏蔽 HUD 区域（避免频繁遮盖造成闪烁）。
+pub fn hud_screen_rects(app: &AppHandle) -> Vec<Rect> {
+    let mut out = Vec::new();
+    if let Some(st) = app.try_state::<DockState>() {
+        let (compact, hit, work, scale) = {
+            let g = st.inner.lock().unwrap_or_else(|e| e.into_inner());
+            (g.compact, g.layout.hit.clone(), g.work, g.scale)
+        };
+        if compact {
+            if work.2 > work.0 && work.3 > work.1 && scale > 0.0 {
+                out.push(compact_line_rect(work, scale));
+            }
+        } else if work.2 > work.0 && work.3 > work.1 {
+            for r in hit {
+                if r.w > 0 && r.h > 0 {
+                    out.push(Rect {
+                        x: work.0 + r.x,
+                        y: work.1 + r.y,
+                        w: r.w,
+                        h: r.h,
+                    });
+                }
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::{HWND, RECT};
+        use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsWindowVisible};
+        let vraw = VOICE_HWND.load(Ordering::SeqCst);
+        if vraw != 0 {
+            let hwnd = HWND(vraw as *mut core::ffi::c_void);
+            if unsafe { IsWindowVisible(hwnd) }.as_bool() {
+                let mut rc = RECT::default();
+                if unsafe { GetWindowRect(hwnd, &mut rc) }.is_ok() {
+                    let w = rc.right - rc.left;
+                    let h = rc.bottom - rc.top;
+                    if w > 0 && h > 0 {
+                        out.push(Rect {
+                            x: rc.left,
+                            y: rc.top,
+                            w,
+                            h,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+    }
+    out
 }
 
 // ── 前台窗口跟踪与焦点让渡 ─────────────────────────────
