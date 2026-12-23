@@ -175,8 +175,16 @@ let barNear = false;
 let barHover = false;
 let barInitialHold = true;
 let barCollapseTimer = null;
+let barCollapseAnimTimer = null;
+let barExpandAnimTimer = null;
+/// 收起/展开动画期间使用覆盖整条顶栏的点击区域，保证缩放中的背景完整可见、不被窗口裁剪。
+let barCollapsePayload = null;
+let barExpandPayload = null;
 /// 顶栏离开后多久自动收起（给用户留出从顶栏移向下方窗口/浏览器的时间）。
 const BAR_AUTO_COLLAPSE_MS = 2500;
+/// 顶栏收起/展开成蓝色细线的动画时长（与 style.css 的 hud-bar-* 保持一致）。
+const BAR_COLLAPSE_ANIM_MS = 220;
+const BAR_EXPAND_ANIM_MS = 220;
 
 /// 原生主窗口当前是否已缩成屏幕顶端居中的 200×2 蓝色细线小窗（收起态）。
 let windowCompact = false;
@@ -293,6 +301,55 @@ function clearBarCollapseTimer() {
   }
 }
 
+function prefersReducedMotion() {
+  return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+}
+
+/// 取消正在进行的“顶栏收成蓝线”动画并还原顶栏（不改变原生窗口尺寸）。
+function cancelBarCollapseAnim() {
+  if (barCollapseAnimTimer) {
+    clearTimeout(barCollapseAnimTimer);
+    barCollapseAnimTimer = null;
+  }
+  barCollapsePayload = null;
+  document.body.classList.remove("is-bar-collapsing");
+  if (zoneTop) {
+    zoneTop.style.removeProperty("--bar-collapse-sx");
+    zoneTop.style.removeProperty("--bar-collapse-sy");
+    zoneTop.style.removeProperty("--bar-collapse-ty");
+  }
+}
+
+/// 取消正在进行的“蓝线展开成顶栏”动画并清理临时状态。
+function cancelBarExpandAnim() {
+  if (barExpandAnimTimer) {
+    clearTimeout(barExpandAnimTimer);
+    barExpandAnimTimer = null;
+  }
+  barExpandPayload = null;
+  document.body.classList.remove("is-bar-expanding");
+  if (zoneTop) {
+    zoneTop.style.removeProperty("--bar-expand-sx");
+    zoneTop.style.removeProperty("--bar-expand-sy");
+    zoneTop.style.removeProperty("--bar-expand-ty");
+  }
+}
+
+function cancelBarAnims() {
+  cancelBarCollapseAnim();
+  cancelBarExpandAnim();
+}
+
+function barIsCompactOrCollapsing() {
+  return (
+    barCollapsed ||
+    windowCompact ||
+    document.body.classList.contains("is-bar-collapsed") ||
+    document.body.classList.contains("is-bar-collapsing") ||
+    document.body.classList.contains("is-bar-expanding")
+  );
+}
+
 /// 串行执行所有改变主窗口尺寸/区域的后端调用，保证顺序与前端 DOM 状态一致。
 function runHudWindowStep(step) {
   const next = hudWindowQueue.then(step).catch((e) => {
@@ -303,19 +360,46 @@ function runHudWindowStep(step) {
 }
 
 function hudLayoutPayload() {
+  // 收起/展开动画期间窗口区域覆盖整条顶栏，避免缩放中的背景被按钮镂空区域裁掉。
+  if (document.body.classList.contains("is-bar-collapsing") && barCollapsePayload) {
+    return barCollapsePayload;
+  }
+  if (document.body.classList.contains("is-bar-expanding") && barExpandPayload) {
+    return barExpandPayload;
+  }
   const executing = document.body.classList.contains("is-executing");
   const tucked = document.body.classList.contains("is-bar-tucked");
+  const collapsing = document.body.classList.contains("is-bar-collapsing");
   const collapsed = document.body.classList.contains("is-bar-collapsed");
   return {
-    hit: collectHitRects(),
+    hit: collapsing ? [] : collectHitRects(),
     panel: executing ? rectPayload(execView) : null,
-    bar: !tucked && !collapsed ? rectPayload(zoneTop) : null,
+    bar: !tucked && !collapsed && !collapsing ? rectPayload(zoneTop) : null,
+  };
+}
+
+/// 动画期间的临时窗口区域：覆盖从屏幕顶端的蓝线到完整顶栏的整块范围。
+function barAnimPayload(base, rect) {
+  const cx = rect.left + rect.width / 2;
+  const left = Math.min(rect.left, cx - 100);
+  const right = Math.max(rect.right, cx + 100);
+  return {
+    ...base,
+    hit: [
+      {
+        x: Math.floor(left) - 1,
+        y: 0,
+        w: Math.ceil(right - left) + 2,
+        h: Math.ceil(rect.bottom) + 1,
+      },
+    ],
   };
 }
 
 /// 把主窗口缩回整屏工作区并显示顶栏（已被收起/缩成小窗时）。仅入队，不等待。
 function restoreHudWindowStep() {
   return runHudWindowStep(async () => {
+    cancelBarAnims();
     if (!tauriInvoke) return;
     if (windowCompact) {
       await tauriInvoke("set_hud_compact", { compact: false });
@@ -326,30 +410,103 @@ function restoreHudWindowStep() {
   });
 }
 
+/// 收起动画播完（或无需动画）后才真正切到蓝线视图并让后端把窗口缩成 200×2。
+function finishBarCollapse() {
+  barCollapseAnimTimer = null;
+  cancelBarCollapseAnim();
+  if (!barCollapsed) {
+    document.body.classList.remove("is-bar-collapsed");
+    return;
+  }
+  document.body.classList.add("is-bar-collapsed");
+  if (!tauriInvoke) return;
+  runHudWindowStep(async () => {
+    if (!barCollapsed) return;
+    await tauriInvoke("sync_hud_regions", hudLayoutPayload());
+    if (!barCollapsed) return;
+    if (!windowCompact) {
+      await tauriInvoke("set_hud_compact", { compact: true });
+      windowCompact = true;
+    }
+  });
+}
+
+/// 在整屏透明窗口内把顶栏收窄、压扁成屏幕顶端的蓝色细线，再交给后端缩窗口。
+function startBarCollapse() {
+  cancelBarAnims();
+  document.body.classList.remove("is-bar-collapsed");
+  if (!tauriInvoke || !zoneTop || prefersReducedMotion()) {
+    finishBarCollapse();
+    return;
+  }
+  const rect = zoneTop.getBoundingClientRect();
+  if (rect.width < 2 || rect.height < 2) {
+    finishBarCollapse();
+    return;
+  }
+  // 目标就是收起后的 200×2 蓝线；按比例缩放顶栏并把它移到窗口顶端。
+  const sx = Math.min(1, 200 / rect.width);
+  const sy = Math.min(1, 2 / rect.height);
+  zoneTop.style.setProperty("--bar-collapse-sx", sx.toFixed(4));
+  zoneTop.style.setProperty("--bar-collapse-sy", sy.toFixed(4));
+  zoneTop.style.setProperty("--bar-collapse-ty", `${-rect.top}px`);
+  const animPayload = barAnimPayload(hudLayoutPayload(), rect);
+  // 读一次布局让初始状态生效，再加入动画类，避免跳帧。
+  void zoneTop.offsetWidth;
+  barCollapsePayload = animPayload;
+  document.body.classList.add("is-bar-collapsing");
+  runHudWindowStep(() => tauriInvoke("sync_hud_regions", animPayload));
+  barCollapseAnimTimer = setTimeout(finishBarCollapse, BAR_COLLAPSE_ANIM_MS);
+}
+
+/// 展开动画播完（或无需动画）后移除临时类，并把点击区域收回到真实控件。
+function finishBarExpand() {
+  barExpandAnimTimer = null;
+  cancelBarExpandAnim();
+  if (!tauriInvoke || barCollapsed || document.body.classList.contains("is-bar-collapsed")) {
+    return;
+  }
+  const payload = hudLayoutPayload();
+  runHudWindowStep(() => tauriInvoke("sync_hud_regions", payload));
+}
+
+/// 从 200×2 蓝线状态反向展开成完整顶栏：先让蓝线变宽变高并恢复底色，内容随后淡入。
+function startBarExpand(payload) {
+  cancelBarExpandAnim();
+  if (!zoneTop || prefersReducedMotion()) return false;
+  const rect = zoneTop.getBoundingClientRect();
+  if (rect.width < 2 || rect.height < 2) return false;
+  const sx = Math.min(1, 200 / rect.width);
+  const sy = Math.min(1, 2 / rect.height);
+  zoneTop.style.setProperty("--bar-expand-sx", sx.toFixed(4));
+  zoneTop.style.setProperty("--bar-expand-sy", sy.toFixed(4));
+  zoneTop.style.setProperty("--bar-expand-ty", `${-rect.top}px`);
+  void zoneTop.offsetWidth;
+  // 动画期间保留完整顶栏条带作为窗口区域，点击不抖动、背景也不会被裁剪。
+  barExpandPayload = barAnimPayload(payload || hudLayoutPayload(), rect);
+  document.body.classList.add("is-bar-expanding");
+  barExpandAnimTimer = setTimeout(finishBarExpand, BAR_EXPAND_ANIM_MS);
+  return true;
+}
+
 function setBarCollapsed(collapsed) {
   const next = !!collapsed && !barMustStayOpen();
   if (barCollapsed === next) return;
   barCollapsed = next;
   if (barCollapsed) barHover = false;
   if (!tauriInvoke) {
+    cancelBarAnims();
     document.body.classList.toggle("is-bar-collapsed", barCollapsed);
+    if (!barCollapsed) startBarExpand();
     return;
   }
   if (barCollapsed) {
-    // 先切到细线视图（整屏窗口下细线位置不变），再让后端把原生窗口真正缩成 200×2 小窗：
-    // 收起后屏幕上不再有覆盖整个工作区的置顶透明窗口，不会干扰浏览器网页。
-    document.body.classList.add("is-bar-collapsed");
-    runHudWindowStep(async () => {
-      if (!barCollapsed) return;
-      await tauriInvoke("sync_hud_regions", hudLayoutPayload());
-      if (!barCollapsed) return;
-      if (!windowCompact) {
-        await tauriInvoke("set_hud_compact", { compact: true });
-        windowCompact = true;
-      }
-    });
+    startBarCollapse();
   } else {
-    // 先恢复整屏窗口，再移除收起样式并同步顶栏区域，避免顶栏/对话框在 200×2 小窗里被裁剪。
+    // 只有从 200×2 蓝线小窗恢复时才播放展开动画；收起动画中途取消则直接还原顶栏。
+    const animateExpand = windowCompact || document.body.classList.contains("is-bar-collapsed");
+    cancelBarAnims();
+    // 先恢复整屏窗口，再移除收起样式，最后播放蓝线展开成顶栏的动画并同步点击区域。
     runHudWindowStep(async () => {
       if (windowCompact) {
         await tauriInvoke("set_hud_compact", { compact: false });
@@ -357,7 +514,10 @@ function setBarCollapsed(collapsed) {
       }
       if (barCollapsed) return;
       document.body.classList.remove("is-bar-collapsed");
-      await tauriInvoke("sync_hud_regions", hudLayoutPayload());
+      const payload = hudLayoutPayload();
+      const animating = animateExpand && startBarExpand(payload);
+      const toSync = animating && barExpandPayload ? barExpandPayload : payload;
+      await tauriInvoke("sync_hud_regions", toSync);
     });
   }
 }
@@ -1616,7 +1776,7 @@ function showProviderModalNow() {
 
 function openProviderModal() {
   if (running || countdownState) return;
-  if (!document.body.classList.contains("is-bar-collapsed") && !windowCompact) {
+  if (!barIsCompactOrCollapsing()) {
     showProviderModalNow();
     return;
   }
@@ -1678,7 +1838,7 @@ function showHudDialogNow(dialog) {
 // 二级窗口一次只开一个，避免多个模态叠加遮挡屏幕。
 function openHudDialog(dialog) {
   if (running || !dialog) return;
-  if (!document.body.classList.contains("is-bar-collapsed") && !windowCompact) {
+  if (!barIsCompactOrCollapsing()) {
     showHudDialogNow(dialog);
     return;
   }

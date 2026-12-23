@@ -41,6 +41,88 @@ body.is-bar-collapsed .zone-top {
   display: none !important;
 }
 
+/* 收起动画：顶栏先在整屏窗口内收窄、压扁并变成主题蓝细线，动画结束后再切到
+   .hud-top-line 并把原生窗口真正缩成 200×2 小窗，两段视觉上严丝合缝。 */
+body.is-bar-collapsing .zone-top {
+  overflow: hidden;
+  pointer-events: none;
+  transform-origin: center top;
+  box-shadow: none;
+  animation: hud-bar-collapse 220ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  will-change: transform;
+}
+
+body.is-bar-collapsing .zone-top > * {
+  opacity: 0;
+  transition: opacity 70ms ease-out;
+}
+
+@keyframes hud-bar-collapse {
+  0% {
+    transform: translateY(0) scale(1, 1);
+    background-color: var(--ui-color-bg);
+    border-color: var(--ui-color-line);
+  }
+  35% {
+    background-color: var(--ui-color-accent);
+    border-color: var(--ui-color-accent);
+  }
+  100% {
+    transform: translateY(var(--bar-collapse-ty, calc(-1 * var(--hud-top-edge))))
+      scale(var(--bar-collapse-sx, 0.685), var(--bar-collapse-sy, 0.056));
+    background-color: var(--ui-color-accent);
+    border-color: var(--ui-color-accent);
+  }
+}
+
+/* 展开动画：与收起相反，顶栏从屏幕顶端的蓝线变宽变高、恢复底色，按钮随后淡入。 */
+body.is-bar-expanding .zone-top {
+  overflow: hidden;
+  transform-origin: center top;
+  animation: hud-bar-expand 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform;
+}
+
+body.is-bar-expanding .zone-top > * {
+  animation: hud-bar-expand-content 150ms ease-out 55ms both;
+}
+
+@keyframes hud-bar-expand {
+  0% {
+    transform: translateY(var(--bar-expand-ty, calc(-1 * var(--hud-top-edge))))
+      scale(var(--bar-expand-sx, 0.685), var(--bar-expand-sy, 0.056));
+    background-color: var(--ui-color-accent);
+    border-color: var(--ui-color-accent);
+  }
+  60% {
+    background-color: var(--ui-color-accent);
+    border-color: var(--ui-color-accent);
+  }
+  100% {
+    transform: translateY(0) scale(1, 1);
+    background-color: var(--ui-color-bg);
+    border-color: var(--ui-color-line) var(--ui-color-card-side) var(--ui-color-line)
+      var(--ui-color-card-side);
+  }
+}
+
+@keyframes hud-bar-expand-content {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.is-bar-collapsing .zone-top,
+  body.is-bar-expanding .zone-top,
+  body.is-bar-expanding .zone-top > * {
+    animation: none;
+  }
+}
+
 html,
 body {
   width: 100%;
