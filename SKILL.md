@@ -70,7 +70,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 - 模型级：
   - `coord_norm` 坐标约定：`pixel`（绝对像素，UI-TARS / DeepSeek / Claude / OpenAI / 豆包等）、`norm1000`（0~999 归一化，Qwen3-VL / Qwen3.8 / Gemini / GLM-V / Kimi / Holo2 / UI-Venus-2 / GUI-Owl / Ling-3.0 等）或 `norm1`（0.0~1.0 归一化，个别输出 0~1 坐标的模型）
   - `call_style` 调用风格：`tools`（默认，JSON Schema 工具调用，多模型通用）或 `text`（UI-TARS 系 Thought/Action 文本协议）；端点拒绝 tools 时自动降级
-  - `img_scale` 截图缩放（默认 1.0 原始分辨率；DeepSeek 必须保持 1.0，否则坐标系统性偏移）
+  - `img_scale` 截图缩放（默认 1.0 原始分辨率）；`pixel` 模式下系统提示、工具描述与当前用户消息都会写明实际发送图的宽高（如 1536x864），坐标按实际发送图尺寸精确还原，非 1.0 缩放也能准确点击
   - `max_tokens` 单次回复 token 上限（默认 8192，开思考建议调大，DeepSeek 思考模式建议 32768 起）
   - `temperature` 采样温度：留空=模型默认；0~2
   - `enable_thinking` 思考开关：跟随端点默认 / 开启 / 关闭；`enable_thinking_field` 思考字段：自动（DeepSeek / Kimi / 智谱 GLM 用 `thinking` 对象，否则 `enable_thinking`）/ `enable_thinking` / `enableThinking` / `thinking`

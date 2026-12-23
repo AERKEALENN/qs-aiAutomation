@@ -77,20 +77,46 @@ const SYSTEM_PROMPT_TOOLS_BASE: &str = r#"You are a GUI agent operating a comput
 - call_user: only when truly stuck.
 "#;
 
-fn coord_format(cfg: &Config) -> String {
+fn coord_format(cfg: &Config, model_w: u32, model_h: u32) -> String {
     match cfg.coord_norm {
         crate::config::CoordNorm::Norm1000 => "\n## Coordinate Format\n- Coordinates in actions are normalized to the 0~999 range relative to the screenshot you receive (0 = left/top edge, 999 = right/bottom edge).".to_string(),
         crate::config::CoordNorm::Norm1 => "\n## Coordinate Format\n- Coordinates in actions are normalized to the 0.0~1.0 range relative to the screenshot you receive (0.0 = left/top edge, 1.0 = right/bottom edge).".to_string(),
-        crate::config::CoordNorm::Pixel => "\n## Coordinate Format\n- Coordinates in actions are absolute pixels on the screenshot you receive.".to_string(),
+        crate::config::CoordNorm::Pixel => {
+            let (mw, mh) = (model_w.max(1), model_h.max(1));
+            format!(
+                "\n## Coordinate Format\n- Coordinates in actions are absolute pixels on the screenshot you receive. The current screenshot is exactly {mw}x{mh} pixels (width x height); give x in 0..={} and y in 0..={} in this {mw}x{mh} pixel grid. Do not assume a different resolution. Earlier history screenshots may be smaller thumbnails; always measure on the latest screenshot.",
+                mw.saturating_sub(1),
+                mh.saturating_sub(1)
+            )
+        }
     }
 }
 
-fn system_prompt_text(cfg: &Config) -> String {
-    format!("{}{}", SYSTEM_PROMPT_BASE, coord_format(cfg))
+fn system_prompt_text(cfg: &Config, model_w: u32, model_h: u32) -> String {
+    format!(
+        "{}{}",
+        SYSTEM_PROMPT_BASE,
+        coord_format(cfg, model_w, model_h)
+    )
 }
 
-fn system_prompt_tools(cfg: &Config) -> String {
-    format!("{}{}", SYSTEM_PROMPT_TOOLS_BASE, coord_format(cfg))
+fn system_prompt_tools(cfg: &Config, model_w: u32, model_h: u32) -> String {
+    format!(
+        "{}{}",
+        SYSTEM_PROMPT_TOOLS_BASE,
+        coord_format(cfg, model_w, model_h)
+    )
+}
+
+/// pixel 模式下随当前用户消息再次明确截图尺寸，避免模型自行猜测分辨率。
+fn screenshot_size_hint(cfg: &Config, model_w: u32, model_h: u32) -> Option<String> {
+    if cfg.coord_norm != crate::config::CoordNorm::Pixel {
+        return None;
+    }
+    let (mw, mh) = (model_w.max(1), model_h.max(1));
+    Some(format!(
+        "[Screenshot] The attached screenshot is exactly {mw}x{mh} pixels (width x height). Give all coordinates as absolute pixels in this {mw}x{mh} image, not the original screen resolution."
+    ))
 }
 
 fn user_text(instruction: &str) -> String {
@@ -445,8 +471,23 @@ fn build_history_messages(
 
 // ── 坐标换算与警告 ─────────────────────────────────────
 
-fn loc(app: &AppHandle, cfg: &Config, pt: (f64, f64), w: i32, h: i32) -> (i32, i32) {
-    let (x, y) = to_screen(pt, w as f64, h as f64, cfg);
+fn loc(
+    app: &AppHandle,
+    cfg: &Config,
+    pt: (f64, f64),
+    w: i32,
+    h: i32,
+    model_w: i32,
+    model_h: i32,
+) -> (i32, i32) {
+    let (x, y) = to_screen(
+        pt,
+        w as f64,
+        h as f64,
+        model_w.max(1) as f64,
+        model_h.max(1) as f64,
+        cfg,
+    );
     if !(x >= 0.0 && x < w as f64 && y >= 0.0 && y < h as f64) {
         emit_log(
             app,
@@ -578,6 +619,8 @@ async fn execute_action(
     args: &Map<String, Value>,
     w: i32,
     h: i32,
+    model_w: i32,
+    model_h: i32,
     paste_text: Option<&str>,
     cancel: &CancellationToken,
 ) -> ActionOutcome {
@@ -608,7 +651,7 @@ async fn execute_action(
                 format_args(args)
             ));
         };
-        let (x, y) = loc(app, cfg, pt, w, h);
+        let (x, y) = loc(app, cfg, pt, w, h, model_w, model_h);
         let guard = crate::dock::precede_action(app, &[(x, y)]).await;
         input::click(x, y);
         crate::dock::finish_action(app, guard).await;
@@ -622,7 +665,7 @@ async fn execute_action(
                 format_args(args)
             ));
         };
-        let (x, y) = loc(app, cfg, pt, w, h);
+        let (x, y) = loc(app, cfg, pt, w, h, model_w, model_h);
         let guard = crate::dock::precede_action(app, &[(x, y)]).await;
         input::double_click(x, y);
         crate::dock::finish_action(app, guard).await;
@@ -636,7 +679,7 @@ async fn execute_action(
                 format_args(args)
             ));
         };
-        let (x, y) = loc(app, cfg, pt, w, h);
+        let (x, y) = loc(app, cfg, pt, w, h, model_w, model_h);
         let guard = crate::dock::precede_action(app, &[(x, y)]).await;
         input::right_click(x, y);
         crate::dock::finish_action(app, guard).await;
@@ -704,8 +747,8 @@ async fn execute_action(
                 format_args(args)
             ));
         };
-        let (x1, y1) = loc(app, cfg, sp, w, h);
-        let (x2, y2) = loc(app, cfg, ep, w, h);
+        let (x1, y1) = loc(app, cfg, sp, w, h, model_w, model_h);
+        let (x2, y2) = loc(app, cfg, ep, w, h, model_w, model_h);
         let guard = crate::dock::precede_action(app, &[(x1, y1), (x2, y2)]).await;
         input::drag(x1, y1, x2, y2, cancel);
         crate::dock::finish_action(app, guard).await;
@@ -752,7 +795,7 @@ async fn execute_action(
             .unwrap_or("down")
             .to_lowercase();
         let mag = parse_scroll_magnitude(args);
-        let pt_xy = pt.map(|p| loc(app, cfg, p, w, h));
+        let pt_xy = pt.map(|p| loc(app, cfg, p, w, h, model_w, model_h));
         let points: Vec<(i32, i32)> = match pt_xy {
             Some((x, y)) => vec![(x, y)],
             None => input::cursor_pos().into_iter().collect(),
@@ -861,7 +904,6 @@ pub async fn run_click(
                 break 'run RunOutcome::Error;
             }
         };
-        let all_tools = api::build_tools(&cfg);
 
         'steps: for step in 1..=cfg.max_steps {
             if handle.cancel.is_cancelled() {
@@ -962,6 +1004,10 @@ pub async fn run_click(
                 );
                 }
                 append_voice_injections(&app, &mut step_text, &handle, &mut pending_wait_notice);
+                if let Some(hint) = screenshot_size_hint(&cfg, mw, mh) {
+                    step_text.push_str("\n\n");
+                    step_text.push_str(&hint);
+                }
                 let user_msg = json!({
                     "role": "user",
                     "content": [
@@ -980,10 +1026,11 @@ pub async fn run_click(
                             break 'run RunOutcome::Error;
                         }
                     };
+                let all_tools = api::build_tools(&cfg, mw, mh);
                 let sys_prompt = if use_tools {
-                    system_prompt_tools(&cfg)
+                    system_prompt_tools(&cfg, mw, mh)
                 } else {
-                    system_prompt_text(&cfg)
+                    system_prompt_text(&cfg, mw, mh)
                 };
                 let mut messages: Vec<Value> = Vec::with_capacity(hist_msgs.len() + 2);
                 messages.push(json!({"role": "system", "content": sys_prompt}));
@@ -1058,8 +1105,9 @@ pub async fn run_click(
                                     break 'run RunOutcome::Error;
                                 }
                             };
-                        messages =
-                            vec![json!({"role": "system", "content": system_prompt_text(&cfg)})];
+                        messages = vec![
+                            json!({"role": "system", "content": system_prompt_text(&cfg, mw, mh)}),
+                        ];
                         messages.extend(hist2);
                         messages.push(user_msg.clone());
                         emit_log(
@@ -1388,6 +1436,8 @@ pub async fn run_click(
                             &args,
                             w,
                             h,
+                            mw as i32,
+                            mh as i32,
                             paste_text.as_deref(),
                             &handle.cancel,
                         )
@@ -1697,6 +1747,8 @@ pub async fn run_click(
                     &args,
                     w,
                     h,
+                    mw as i32,
+                    mh as i32,
                     paste_text.as_deref(),
                     &handle.cancel,
                 )
@@ -1942,6 +1994,20 @@ mod tests {
                 },
             ]),
         }]
+    }
+
+    #[test]
+    fn pixel_prompt_reports_exact_model_image_size() {
+        let mut cfg = test_cfg();
+        cfg.img_scale = 0.8;
+        let sys = system_prompt_tools(&cfg, 1536, 864);
+        assert!(sys.contains("1536x864"));
+        assert!(sys.contains("0..=1535"));
+        let hint = screenshot_size_hint(&cfg, 1536, 864).unwrap();
+        assert!(hint.contains("1536x864"));
+        cfg.coord_norm = crate::config::CoordNorm::Norm1000;
+        assert!(screenshot_size_hint(&cfg, 1536, 864).is_none());
+        assert!(!system_prompt_tools(&cfg, 1536, 864).contains("1536x864"));
     }
 
     #[test]

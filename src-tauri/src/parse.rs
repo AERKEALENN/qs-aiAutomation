@@ -854,12 +854,25 @@ pub fn extract_point(
 }
 
 /// 模型输出坐标 → 屏幕坐标。
-pub fn to_screen(pt: (f64, f64), w: f64, h: f64, cfg: &Config) -> (f64, f64) {
+/// `screen_w/screen_h` 为桌面物理像素，`model_w/model_h` 为模型实际收到的截图尺寸。
+/// `pixel` 模式按实际发送图的尺寸精确还原（含缩放后取整的误差），不再假设坐标一定基于 `img_scale` 的理论值；
+/// `norm1000/norm1` 按相对比例换算，与截图缩放无关。
+pub fn to_screen(
+    pt: (f64, f64),
+    screen_w: f64,
+    screen_h: f64,
+    model_w: f64,
+    model_h: f64,
+    cfg: &Config,
+) -> (f64, f64) {
     let (x, y) = pt;
     match cfg.coord_norm {
-        CoordNorm::Norm1000 => (x * w / 1000.0, y * h / 1000.0),
-        CoordNorm::Norm1 => (x * w, y * h),
-        CoordNorm::Pixel => (x / cfg.img_scale, y / cfg.img_scale),
+        CoordNorm::Norm1000 => (x * screen_w / 1000.0, y * screen_h / 1000.0),
+        CoordNorm::Norm1 => (x * screen_w, y * screen_h),
+        CoordNorm::Pixel => (
+            x * screen_w / model_w.max(1.0),
+            y * screen_h / model_h.max(1.0),
+        ),
     }
 }
 
@@ -1024,17 +1037,22 @@ mod tests {
     fn coordinate_conversion_pixel_and_norm() {
         let mut cfg = test_cfg();
         assert_eq!(
-            to_screen((1920.0, 1080.0), 1920.0, 1080.0, &cfg),
+            to_screen((1920.0, 1080.0), 1920.0, 1080.0, 1920.0, 1080.0, &cfg),
             (1920.0, 1080.0)
         );
         cfg.img_scale = 0.5;
         assert_eq!(
-            to_screen((480.0, 280.0), 1920.0, 1080.0, &cfg),
+            to_screen((480.0, 280.0), 1920.0, 1080.0, 960.0, 540.0, &cfg),
             (960.0, 560.0)
         );
+        // 缩放后取整的尺寸与理论比例略有差异时，以实际发送图尺寸为准。
+        cfg.img_scale = 0.33;
+        let (gx, gy) = to_screen((633.0, 356.0), 1920.0, 1080.0, 633.0, 356.0, &cfg);
+        assert!((gx - 1920.0).abs() < 1e-9);
+        assert!((gy - 1080.0).abs() < 1e-9);
         cfg.coord_norm = CoordNorm::Norm1000;
         assert_eq!(
-            to_screen((500.0, 500.0), 1920.0, 1080.0, &cfg),
+            to_screen((500.0, 500.0), 1920.0, 1080.0, 633.0, 356.0, &cfg),
             (960.0, 540.0)
         );
     }
@@ -1142,7 +1160,10 @@ Action: right_single(point={\"x\": 480, \"y\": 280})",
     fn coordinate_conversion_norm1() {
         let mut cfg = test_cfg();
         cfg.coord_norm = CoordNorm::Norm1;
-        assert_eq!(to_screen((0.5, 0.25), 1920.0, 1080.0, &cfg), (960.0, 270.0));
+        assert_eq!(
+            to_screen((0.5, 0.25), 1920.0, 1080.0, 960.0, 540.0, &cfg),
+            (960.0, 270.0)
+        );
         assert_eq!(cfg.coord_norm.as_str(), "norm1");
     }
 

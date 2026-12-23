@@ -167,7 +167,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 | API 模型名 | `model` | 必填 | 发送给接口的模型名，如 `deepseek-flash`、`deepseek-v4.1-flash-fast`、`ui-tars-1.5-7b` |
 | 坐标约定 | `coord_norm` | `pixel` | `pixel`=绝对像素（UI-TARS、DeepSeek、Claude、OpenAI、豆包等）；`norm1000`=0~999 归一化（Qwen3-VL / Qwen3.8、Gemini、GLM-V、Kimi K2.5/K2.6、Holo2、UI-Venus-2、GUI-Owl、Ling-3.0 等）；`norm1`=0.0~1.0 归一化（个别输出 0~1 坐标的模型/自定义端点）。配错表现为点击系统性偏移，换算越界会告警 |
 | 调用风格 | `call_style` | `tools` | `tools`=JSON Schema 工具调用（多模型通用）；`text`=Thought/Action 文本协议（UI-TARS 系）。端点拒绝 tools 时自动降级 |
-| 截图缩放 | `img_scale` | `1.0` | 发给模型前的截图缩放（0~1]；`pixel` 模式下坐标按此缩放还原，DeepSeek 请保持 `1.0` |
+| 截图缩放 | `img_scale` | `1.0` | 发给模型前的截图缩放（0~1]；`pixel` 模式下系统提示、工具描述与当前用户消息都会写明实际发送图的宽高，坐标按该尺寸精确还原，非 `1.0` 缩放也能准确点击） |
 | Max Tokens | `max_tokens` | `8192` | 单次回复 token 上限；思维链与动作共用额度，推理模型建议给足（DeepSeek 思考模式建议 32768 起） |
 | 温度 | `temperature` | 留空 | 留空=不发该参数、跟随模型默认（推荐）；`0`=贪心解码；范围 0~2 |
 | 思考开关 | `enable_thinking` | 跟随端点 | 跟随端点默认 / 开启 / 关闭；DeepSeek 端点默认开启思考 |

@@ -154,16 +154,27 @@ fn tool_def(name: &str, desc: &str, props: Value, required: Vec<&str>) -> Value 
 }
 
 /// 动作空间 → OpenAI tools JSON Schema（CALL_STYLE=tools 时随请求发送）。
-pub fn build_tools(cfg: &Config) -> Vec<Value> {
+/// `model_w/model_h` 为当前发给模型的截图实际尺寸：pixel 模式下写进工具描述，
+/// 让模型按真实像素网格报坐标，而不是猜测截图分辨率（缩放不为 1 时尤其重要）。
+pub fn build_tools(cfg: &Config, model_w: u32, model_h: u32) -> Vec<Value> {
     let coord_spec = match cfg.coord_norm {
         CoordNorm::Norm1000 => {
             "Coordinates are normalized to the 0~999 range relative to the screenshot (0 = left/top edge, 999 = right/bottom edge)."
+                .to_string()
         }
         CoordNorm::Norm1 => {
             "Coordinates are normalized to the 0.0~1.0 range relative to the screenshot (0.0 = left/top edge, 1.0 = right/bottom edge)."
+                .to_string()
         }
-        CoordNorm::Pixel => "Coordinates are absolute pixels on the screenshot.",
+        CoordNorm::Pixel => format!(
+            "Coordinates are absolute pixels on the received screenshot. The current screenshot is exactly {}x{} pixels (width x height); use this {}x{} pixel grid. Earlier history screenshots may be smaller thumbnails.",
+            model_w.max(1),
+            model_h.max(1),
+            model_w.max(1),
+            model_h.max(1)
+        ),
     };
+    let coord_spec = coord_spec.as_str();
     let wait_desc = format!(
         "Wait for the UI to load. Defaults to {}s; pass wait_sec for shorter.",
         cfg.wait_max
@@ -1008,7 +1019,14 @@ mod tests {
         cfg.enable_thinking_field = "thinking".into();
         cfg.reasoning_effort = Some("low".into());
         cfg.temperature = Some(0.0);
-        let tools = build_tools(&cfg);
+        let tools = build_tools(&cfg, 1536, 864);
+        assert_eq!(
+            tools[0]["function"]["parameters"]["properties"]["point"]["description"]
+                .as_str()
+                .unwrap()
+                .contains("1536x864"),
+            true
+        );
         let body = build_request_body(
             &cfg,
             &[json!({"role": "user", "content": "hi"})],

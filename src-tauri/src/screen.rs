@@ -139,14 +139,24 @@ fn capture_screen_inner() -> Result<RgbImage, String> {
     }
 }
 
+/// 截图按 `scale` 缩放后发给模型的实际像素尺寸（与 `resize_image` 完全一致）。
+pub fn model_image_size(w: u32, h: u32, scale: f64) -> (u32, u32) {
+    if !(scale.is_finite() && scale > 0.0) || scale >= 1.0 {
+        return (w.max(1), h.max(1));
+    }
+    (
+        ((w as f64 * scale) as u32).max(1),
+        ((h as f64 * scale) as u32).max(1),
+    )
+}
+
 /// 缩放图像（scale=1.0 时返回克隆）。
 pub fn resize_image(img: &RgbImage, scale: f64) -> RgbImage {
     if scale >= 1.0 {
         return img.clone();
     }
     let (w, h) = img.dimensions();
-    let nw = ((w as f64 * scale) as u32).max(1);
-    let nh = ((h as f64 * scale) as u32).max(1);
+    let (nw, nh) = model_image_size(w, h, scale);
     image::imageops::resize(img, nw, nh, FilterType::Lanczos3)
 }
 
@@ -319,6 +329,10 @@ mod tests {
         assert_eq!(&bytes[..2], &[0xFF, 0xD8]);
         let small = resize_image(&img, 0.5);
         assert_eq!(small.dimensions(), (32, 24));
+        assert_eq!(model_image_size(64, 48, 0.5), (32, 24));
+        assert_eq!(model_image_size(1920, 1080, 0.8), (1536, 864));
+        assert_eq!(model_image_size(1920, 1080, 0.33), (633, 356));
+        assert_eq!(model_image_size(1920, 1080, 1.0), (1920, 1080));
         assert_eq!(shot_sig(&img).len(), 32 * 18);
     }
 
